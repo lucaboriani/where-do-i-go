@@ -1091,15 +1091,26 @@ through `internal/getPolicyUrls.mjs` (3.0.0), which looks up each `acp:accessCon
 own dataset and returns `[]` for one that is not there. On ESS a child's ACR references
 `ACR-ID#POLICY-ID`, an access control defined in the root's ACR document. The library therefore
 reports such a child as having no policies at all, which is a vacuous pass. So the check reads the
-ACR thing's `accessControl` / `memberAccessControl` / `access` refs itself. That is why the ACP terms
-live in `lib/vocab.ts`. A ref typed `acp:Policy` is checked directly. Any other ref is followed via
-`acp:apply` / `acp:access`. Anything not found fails closed, and so does an ACR whose document does
+ACR thing's `accessControl` / `memberAccessControl` / `access` / `accessMembers` refs itself. That is
+why the ACP terms live in `lib/vocab.ts`. `accessMembers` is the policy-direct twin of
+`memberAccessControl`, so it counts in both the "all" and the member scope; omitting it let a public
+member policy pass the walk unseen. Every ref is followed via `acp:apply` / `acp:access`, and a ref
+typed `acp:Policy` is also checked directly, so a dual-typed ref cannot hide its `apply`. Anything not found fails closed, and so does an ACR whose document does
 not describe its own URL.
 
 An allow policy passes only when every `allOf`/`anyOf` matcher has exactly one `acp:agent`, equal to
 the owner's WebID, and no `acp:client`, `acp:issuer` or `acp:vc`. `noneOf` is ignored because it only
 narrows. Deny-only policies are skipped. An allow policy with no matcher is refused. Every violation
 is reported, joined, so a public policy is named even beside an unresolvable one.
+
+## Blank-node references fail closed
+
+`getUrlAll` returns only named nodes, so a blank-node object under any ACP reference predicate
+(`accessControl`, `memberAccessControl`, `access`, `accessMembers`, `apply`, `allOf`, `anyOf`) was
+silently skipped: a public policy written as a blank node passed. `refsOf` reads with `getTermAll`
+and reports any object that is not a NamedNode as a violation. Blank nodes cannot be looked up
+across documents, so refusing them is the only safe reading. `parentOf` likewise returns `null`
+rather than throwing, and `acpAncestorWalk` turns a non-URL into `accessUnverified`.
 
 ## Cross-document policy references are resolved, not refused
 

@@ -408,3 +408,79 @@ describe("acpAncestorWalk", () => {
     });
   });
 });
+
+/* ---------------------------------------- fix round 1: grants the check must not miss */
+
+const PFX = `@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+@prefix acl: <http://www.w3.org/ns/auth/acl#>.
+`;
+const PUB_MATCHER = `<${ESS_ACR}#pm> a acp:Matcher; acp:agent acp:PublicAgent .`;
+const pubPolicy = (id: string, mode: string) =>
+  `<${ESS_ACR}#${id}> a acp:Policy; acp:allow acl:${mode}; acp:anyOf <${ESS_ACR}#pm> .`;
+
+describe("acpOwnerOnlyViolation: grants beyond the owner that must not pass", () => {
+  /** Owner-only root ACR plus `extra`; the append is asserted, then the violation is read. */
+  async function violation(extra: string): Promise<string | null> {
+    const body = `${ROOT_ACR_BODY}\n${PFX}${extra}\n`;
+    expect(body.length).toBeGreaterThan(ROOT_ACR_BODY.length);
+    return acpOwnerOnlyViolation(await acrOf(rootWith(body), ESS_ROOT), OWNER);
+  }
+
+  it("control: the same prefix block alone leaves the root passing", async () => {
+    expect(await violation("")).toBeNull();
+  });
+
+  it.each([
+    ["(a) a blank-node anyOf matcher beside the owner matcher", `<${ESS_ACR}#POLICY-ID-2> acp:anyOf [ acp:agent acp:PublicAgent ] .`],
+    ["(b) a blank-node AccessControl on the ACR", `<${ESS_ACR}> acp:accessControl [ acp:apply <${ESS_ACR}#pub> ] .\n${pubPolicy("pub", "Read")}\n${PUB_MATCHER}`],
+    ["(c) a blank-node policy applied by a named AccessControl", `<${ESS_ACR}#POLICY-ID> acp:apply [ a acp:Policy; acp:allow acl:Read; acp:anyOf <${ESS_ACR}#pm> ] .\n${PUB_MATCHER}`],
+  ])("refuses %s", async (_n, extra) => {
+    expect(await violation(extra)).toEqual(expect.any(String));
+  });
+
+  const accessMembers = (acr: string) => `
+<${acr}> acp:accessMembers <${acr}#acPub> .
+<${acr}#acPub> a acp:AccessControl; acp:apply <${acr}#pubW> .
+<${acr}#pubW> a acp:Policy; acp:allow acl:Write; acp:anyOf <${acr}#pm> .
+<${acr}#pm> a acp:Matcher; acp:agent acp:PublicAgent .`;
+
+  it("refuses a public Write policy reached through acp:accessMembers", async () => {
+    expect(await violation(accessMembers(ESS_ACR))).toContain("acPub");
+  });
+
+  it("refuses a node typed both Policy and AccessControl that applies a public policy", async () => {
+    const extra = `<${ESS_ACR}> acp:accessControl <${ESS_ACR}#x> .
+<${ESS_ACR}#x> a acp:Policy, acp:AccessControl; acp:apply <${ESS_ACR}#pub> .
+${pubPolicy("pub", "Read")}
+${PUB_MATCHER}`;
+    expect(await violation(extra)).toEqual(expect.any(String));
+  });
+});
+
+describe("acpAncestorWalk: further grants and input", () => {
+  it("refuses an ancestor whose acp:accessMembers passes a public Write down", async () => {
+    const pod = essPod();
+    const acr = `${AUTHZ}ACR-ID-6`;
+    const extra = `${PFX}
+<${acr}> acp:accessMembers <${acr}#acPub> .
+<${acr}#acPub> a acp:AccessControl; acp:apply <${acr}#pubW> .
+<${acr}#pubW> a acp:Policy; acp:allow acl:Write; acp:anyOf <${acr}#pm> .
+<${acr}#pm> a acp:Matcher; acp:agent acp:PublicAgent .`;
+    const own = edited(CHILD_ACR_BODY, `<${AUTHZ}ACR-ID-4>`, `<${acr}>`);
+    container(pod, `${ESS_ROOT}trips/a/`, 6, `${own}\n${extra}`);
+    container(pod, `${ESS_ROOT}trips/`, 7);
+    expect(pod.state.get(`GET ${acr}`)).toMatchObject({ body: expect.stringContaining("#acPub") });
+
+    const r = await acpAncestorWalk(`${ESS_ROOT}trips/a/doc.ttl`, { fetch: pod.fetch, webId: OWNER });
+    expect(r.ok).toBe(false);
+    if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+    expect(r.error.found).toContain("acPub");
+  });
+
+  it("returns an error Result, not a throw, for a string that is not a URL", async () => {
+    const pod = essPod();
+    const r = await acpAncestorWalk("not a url", { fetch: pod.fetch, webId: OWNER });
+    expect(r.ok).toBe(false);
+    expect(pod.calls).toEqual([]);
+  });
+});

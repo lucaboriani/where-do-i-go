@@ -218,6 +218,7 @@ export const ACP = {
   accessControl: `${NS.acp}accessControl`,
   memberAccessControl: `${NS.acp}memberAccessControl`,
   access: `${NS.acp}access`,
+  accessMembers: `${NS.acp}accessMembers`,
   apply: `${NS.acp}apply`,
   allow: `${NS.acp}allow`,
   allOf: `${NS.acp}allOf`,

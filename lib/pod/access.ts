@@ -210,6 +210,16 @@ type AcrScope = "all" | "members";
 const docOf = (iri: string) => iri.split("#")[0];
 const isA = (thing: Thing, type: string) => getUrlAll(thing, RDF.type).includes(type);
 
+/** Named-node objects of `preds`; any other object (a blank node, a literal) is
+ *  reported, since it cannot be looked up. ./notes.md#blank-node-references-fail-closed */
+function refsOf(thing: Thing, preds: string[], label: string, bad: string[]): string[] {
+  const terms = preds.flatMap((p) => getTermAll(thing, p));
+  if (terms.some((t) => t.termType !== "NamedNode")) {
+    bad.push(`${label}: references a blank node or literal, which cannot be evaluated`);
+  }
+  return terms.filter((t) => t.termType === "NamedNode").map((t) => t.value);
+}
+
 /** "" when the policy grants only to the owner; otherwise why not. */
 function policyViolation(
   policy: string,
@@ -218,9 +228,11 @@ function policyViolation(
 ): string {
   const p = lookup(policy);
   if (!p || !isA(p, ACP.Policy)) return `${policy}: referenced but cannot be evaluated`;
-  if (getUrlAll(p, ACP.allow).length === 0) return "";
+  if (getTermAll(p, ACP.allow).length === 0) return "";
   // noneOf only narrows a match, so it can never widen access past the owner.
-  const matchers = [...getUrlAll(p, ACP.allOf), ...getUrlAll(p, ACP.anyOf)];
+  const bad: string[] = [];
+  const matchers = refsOf(p, [ACP.allOf, ACP.anyOf], policy, bad);
+  if (bad.length > 0) return bad[0];
   if (matchers.length === 0) return `${policy}: an allow policy with no allOf/anyOf matcher`;
   for (const m of matchers) {
     const matcher = lookup(m);
@@ -257,20 +269,24 @@ function evaluateAcr(
   const self = getThing(acr, acrUrl);
   if (!self) return { violations: [`${acrUrl}: the ACR does not describe itself`], missing };
 
-  const refs =
-    scope === "members"
-      ? [ACP.memberAccessControl]
-      : [ACP.accessControl, ACP.memberAccessControl, ACP.access];
+  const members = [ACP.memberAccessControl, ACP.accessMembers];
+  const refs = scope === "members" ? members : [ACP.accessControl, ACP.access, ...members];
   const violations: string[] = [];
-  const policies = new Set<string>();
-  for (const ref of refs.flatMap((r) => getUrlAll(self, r))) {
+  const via = new Map<string, string>(); // policy -> the ACR reference that reached it
+  for (const ref of refsOf(self, refs, acrUrl, violations)) {
     const control = lookup(ref);
-    if (!control) violations.push(`${ref}: referenced but cannot be evaluated`);
-    else if (isA(control, ACP.Policy)) policies.add(ref);
-    else
-      [ACP.apply, ACP.access].flatMap((r) => getUrlAll(control, r)).forEach((p) => policies.add(p));
+    if (!control) {
+      violations.push(`${ref}: referenced but cannot be evaluated`);
+      continue;
+    }
+    // Dual-typed refs are both: always follow apply/access, and check as a policy too.
+    if (isA(control, ACP.Policy)) via.set(ref, ref);
+    for (const p of refsOf(control, [ACP.apply, ACP.access], ref, violations)) via.set(p, ref);
   }
-  for (const policy of policies) violations.push(policyViolation(policy, lookup, webId));
+  for (const [policy, ref] of via) {
+    const v = policyViolation(policy, lookup, webId);
+    violations.push(v && ref !== policy ? `${v} (via ${ref})` : v);
+  }
   return { violations: violations.filter(Boolean), missing };
 }
 
@@ -339,8 +355,9 @@ async function resolveAcrReferences(
 }
 
 const parentOf = (url: string): string | null => {
-  const u = new URL(url);
-  return u.pathname === "/" ? null : new URL(u.pathname.endsWith("/") ? ".." : ".", u).href;
+  const u = URL.parse(url);
+  if (!u || u.pathname === "/") return null;
+  return new URL(u.pathname.endsWith("/") ? ".." : ".", u).href;
 };
 
 /** One ancestor: its member policies owner-only. `true` when it is the storage root. */
@@ -374,6 +391,7 @@ export async function acpAncestorWalk(
   url: string,
   opts: { fetch: PodFetch; webId: string },
 ): Promise<Result<null>> {
+  if (!URL.canParse(url)) return err(unverified(url, "an absolute URL", "not a URL"));
   const cache = new Map<string, SolidDataset | null>();
   for (let current = parentOf(url); current; current = parentOf(current)) {
     const checked = await checkAncestor(current, opts, cache);
