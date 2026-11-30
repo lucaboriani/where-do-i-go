@@ -34,12 +34,14 @@ behaviour does not change. Fixing it means distinguishing the two cases before
 choosing a precondition — a HEAD of the control document, or catching the 412
 and re-reading — and either is a behaviour change with its own test.
 
-## Why the container path is not a mechanism branch
+## Detecting the mechanism on positive evidence only
 
-Decision 19 ("never branch on mechanism") was reversed for containers by
-`docs/decisions.md` §40. What survives is the rule about **evidence**:
-`detectMechanism` answers `"acp"` or `"wac"` only on positive evidence and
-otherwise returns `accessUnverified`. It is not wired into the write paths yet.
+Decision 19 ("never branch on mechanism") was reversed for the container path by
+`docs/decisions.md` §40, and `access.ts` now branches on WAC versus ACP in its write
+paths (`#resource-kind-and-mechanism-are-the-two-branches`). No other module learns the
+mechanism. What survives from §19 is the rule about **evidence**: `detectMechanism`
+answers `"acp"` or `"wac"` only on positive evidence and otherwise returns
+`accessUnverified`; a failed detection is an error, never a fallback to WAC.
 
 - `"acp"`: `getResourceInfoWithAcr` read the ACR (`hasAccessibleAcr`).
 - `"wac"`: `hasResourceAcl`, or `hasFallbackAcl && hasAccessibleAcl`, as
@@ -781,36 +783,30 @@ server allows it, or draft slugs leak via `ldp:contains` even though draft
 content is protected, and verify the resulting access rather than assuming the
 writes took effect.
 
-## Document versus container is the only branch, and never the server
+## Resource kind and mechanism are the two branches
 
-The branch on **resource kind** is the structural one; the mechanism is detected
-separately (`#why-the-container-path-is-not-a-mechanism-branch`). A document
-and a container need different things said about them — §5: "Containers carry
-the default; individual draft resources override it" — and that is a property of
-LDP, true on WAC and ACP alike.
+Two branches, both inside `access.ts` (`docs/decisions.md` §40):
 
-- **Documents go through `universalAccess`.** Phase 0 granted public read
-  through it on both CSS and ESS with identical calling code
-  (`docs/decisions.md` §19), so it is the mechanism-agnostic path and is used
-  wherever it can express what we mean.
-- **Containers need `acl:default` *without* `acl:accessTo`.** `universalAccess`
-  cannot express that: `setPublicAccess` documents that "if the Resource is a
-  Container, the configured Access will not apply to contained Resources", so on
-  its own it produces a diary whose pages are all 401 — while returning 2xx. The
-  split shape is the fix `docs/decisions.md` §20 records as **verified on WAC**
-  and explicitly **unverified on ACP** ("ACP has no accessTo/default split of
-  this shape").
+- **Resource kind** (trailing slash): §5's "containers carry the default; individual
+  draft resources override it" is LDP, true on any server.
+- **Mechanism** (`#detecting-the-mechanism-on-positive-evidence-only`): WAC and ACP
+  need different container shapes.
 
-**The container path refuses rather than guesses.** Writing that shape means
-writing a WAC ACL document, so it runs only on positive evidence that the target
-*is* a WAC ACL: `hasResourceAcl` or `hasFallbackAcl`, both of which mean the
-library fetched an ACL document and parsed `acl:` rules out of it.
-`hasAccessibleAcl` is not that evidence and is never used as it — see
-`#why-the-container-path-is-not-a-mechanism-branch` above. On ESS the library
-raises `AclIsAcrError` internally, reports neither a resource nor a fallback
-ACL, and this module returns `accessUnverified`. That is a refusal, not a
-mechanism branch: the same code path, the same question asked of every server,
-and no server is identified.
+**Documents go through `universalAccess`** on both mechanisms (§19), then on ACP the
+ancestor walk (`#documents-on-acp-are-walked`).
+
+**Containers on WAC** need `acl:default` *without* `acl:accessTo` (§20), which
+`universalAccess` cannot express: `setPublicAccess` on a container does not reach its
+children, so on its own it yields a diary of 401s while returning 2xx. The WAC ACL is
+written only on positive evidence that one exists: `hasResourceAcl` or
+`hasFallbackAcl`. `hasAccessibleAcl` is only the library's type guard, never evidence.
+
+**Containers on ACP** write nothing and stay owner-only
+(`#acp-containers-stay-owner-only`): ACP member policies inherit recursively and add
+up, so the WAC shape has no safe equivalent, and each public document gets its own
+grant instead. Detection runs only after the WAC read refuses (on ESS, solid-client
+raises `AclIsAcrError` and reports neither ACL), so a WAC run's requests are unchanged.
+A mechanism that cannot be detected keeps the WAC refusal.
 
 It does not fall back to a wider grant either. The fallback would silently
 reopen the container listing that §20 exists to close, and it would be untested
@@ -1117,8 +1113,8 @@ cross-document resolution) and returns read/append/write and `inherits` false,
 deleted. ACP needs the owner's `webId`, so its absence is an error. An unknown mechanism returns the WAC
 refusal unchanged, so the WAC path is byte-for-byte as before. `initialiseContainers` then runs
 `acpAncestorWalk` on `travel/settings/`: the deepest container's ancestors include the other three,
-and a public member policy above them would reach everything below. This supersedes the "not a
-mechanism branch" rule for ACP containers only; documents still go through `universalAccess`.
+and a public member policy above them would reach everything below. Documents still go through
+`universalAccess` (`#resource-kind-and-mechanism-are-the-two-branches`).
 
 ## WAC-Allow without public
 
@@ -1152,7 +1148,8 @@ fallback detect the mechanism **once per operation** (`detectOnce`; for writes, 
 half so its refusal still comes first) and pass it down. A detection failure is an error, never a
 default: skipping the walk on an unknown mechanism let a failed probe after a revoke return `ok`
 while an ancestor still passed public read down. On ACP, `walkIfAcp` runs `acpAncestorWalk`; a walk
-failure is an error, never `read:false`. ACP without a `webId` is an error.
+failure is an error, never `read:false`. ACP without a `webId` is an error, and a document write
+with no `webId` detects first, so on ACP it is refused before the apply writes any ACR.
 
 **No anonymous HEAD in verification.** The decision is not to add one. This module uses only the fetch
 it is handed (`CALLS` asserts it), and that fetch is the owner's session. An anonymous probe would need
@@ -1197,6 +1194,27 @@ Reaching the origin without it, an unreadable ancestor, or one with no accessibl
 Mutation control, 2026-11-30: with `if (url) return ok(null);` as the walk's first line,
 `npx vitest run lib/pod/access.acp.test.ts` gave `Tests 10 failed | 20 passed (30)`. The 10 were every
 `acpAncestorWalk` test, including the passes, since each asserts the reads it made. Reverted -> 30 passed.
+
+## One publish detects and walks once
+
+`publishTrip`/`unpublishTrip` touch the container, every indexed entry, `trip.ttl` and
+`entries.ttl`: all on one Pod, under shared ancestors. Each call detecting and walking afresh
+cost a detection and a full walk per entry. So `save-trip.ts` makes one `AccessContext` (`{}`)
+per publish and passes it to every `access.ts` call. `access.ts` fills it lazily: the first
+detection's mechanism, each ancestor's walk result, and the ACR documents resolved. Only
+`access.ts` reads it, so no other module learns the mechanism. It must never outlive the
+operation: within one publish nothing rewrites an ancestor's ACR (ACP containers are never
+written), across operations something may have.
+
+## Unpublish revokes first
+
+`unpublishTrip` revokes the container, every indexed entry and `trip.ttl`/`entries.ttl`
+**before** the `trip.ttl` PUT that says draft, and any revoke failure stops at `acl` with no
+trip or diary write. The other order left a window, and on failure a resting state, in which
+the trip said draft while its bytes stayed public. Now a failure leaves the trip saying
+published with some of it already private: it fails closed, and a retry converges. Publish
+keeps its order (status first, then grants), so a failed grant leaves less public, not more.
+The studio words an unfinished unpublish as such, never "publish again".
 
 ## A status change is never a bare PUT
 

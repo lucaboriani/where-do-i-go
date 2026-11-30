@@ -165,30 +165,14 @@ describe("ensurePodInitialised on a fresh container", () => {
   }, 30_000);
 });
 
-describe("saveTrip -> saveEntry -> publishTrip: a published entry becomes public", () => {
+describe("saveTrip -> publishTrip -> saveEntry: a published entry becomes public", () => {
   let ranFirstStep = false;
 
-  it("creates a draft trip, adds a published entry, and publishing makes it public and lists it in the diary", async (ctx) => {
+  it("creates a draft trip, publishes it, adds a published entry: the entry is public and the trip is in the diary", async (ctx) => {
     if (!podUp) ctx.skip(`no Pod on ${BASE} — start one with \`npm run pod:dev\``);
 
     const created = await saveTrip({ fetch: ownerFetch, trip: baseTrip(), podRoot: POD, webId, now: () => NOW });
     expect(created.failed, created.failed && renderError(created.failed.error)).toBeUndefined();
-
-    // "published" only to get past the draft-trip guard (save-entry.test.ts covers
-    // it): this proof is about ACL mechanics, and creating entries.ttl needs a status.
-    const entrySaved = await saveEntry({
-      fetch: ownerFetch,
-      entry: publishedEntry(),
-      precondition: { create: true },
-      indexUrl: tripIndexUrl(POD, SLUG),
-      tripIri: baseTrip().iri,
-      tripSlug: SLUG,
-      tripStatus: "published",
-      revalidate: () => {},
-      webId,
-      now: () => NOW,
-    });
-    expect(entrySaved.failed, entrySaved.failed && renderError(entrySaved.failed.error)).toBeUndefined();
 
     // The etag from THE READ THAT PRODUCED THE EDITED STATE (§10) — never off
     // a write response: measured against this server, a PUT's 201/205 carries
@@ -204,6 +188,22 @@ describe("saveTrip -> saveEntry -> publishTrip: a published entry becomes public
     });
     expect(published.failed, published.failed && renderError(published.failed.error)).toBeUndefined();
     expect(published.completed).toEqual(["trip", "acl", "diary"]);
+
+    // The trip is published first, so tripStatus is the truth, not a guard bypass.
+    // Republishing a listed entry is proven by "a draft entry inside a published trip".
+    const entrySaved = await saveEntry({
+      fetch: ownerFetch,
+      entry: publishedEntry(),
+      precondition: { create: true },
+      indexUrl: tripIndexUrl(POD, SLUG),
+      tripIri: baseTrip().iri,
+      tripSlug: SLUG,
+      tripStatus: "published",
+      revalidate: () => {},
+      webId,
+      now: () => NOW,
+    });
+    expect(entrySaved.failed, entrySaved.failed && renderError(entrySaved.failed.error)).toBeUndefined();
     ranFirstStep = true;
 
     // The evidence that counts: an anonymous reader, not the owner's session.
@@ -231,7 +231,7 @@ describe("saveTrip -> saveEntry -> publishTrip: a published entry becomes public
       now: () => NOW,
     });
     expect(unpublished.failed, unpublished.failed && renderError(unpublished.failed.error)).toBeUndefined();
-    expect(unpublished.completed).toEqual(["trip", "acl", "diary"]);
+    expect(unpublished.completed).toEqual(["acl", "trip", "diary"]);
 
     // THE CRITICAL CASE: flipping only the container ACL would leave this
     // entry's OWN prior public-read ACL in place (§20) — a bytes leak that

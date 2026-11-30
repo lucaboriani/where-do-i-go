@@ -9,6 +9,7 @@ import {
   makePublic,
   makePrivate,
   setInheritedPublicRead,
+  type AccessContext,
   type AccessState,
 } from "./access";
 import { addTripToDiary, removeTripFromDiary } from "./diary";
@@ -59,6 +60,7 @@ export type ReconcileOptions = {
   resource: string;
   status: Status;
   webId: string;
+  context?: AccessContext;
 };
 
 /* ------------------------------------------------------------------- helpers */
@@ -222,7 +224,7 @@ export async function saveTrip(opts: SaveTripOptions): Promise<SaveTripReport> {
  * `makePrivate` already are.
  */
 export async function reconcile(opts: ReconcileOptions): Promise<Result<AccessState>> {
-  const accessOptions = { fetch: opts.fetch, webId: opts.webId };
+  const accessOptions = { fetch: opts.fetch, webId: opts.webId, context: opts.context };
   const publish = opts.status === "published";
   return publish
     ? makePublic(opts.resource, accessOptions)
@@ -265,13 +267,14 @@ export type PublishTripOptions = {
 async function reconcileIndexedEntries(
   opts: PublishTripOptions,
   status: Status,
+  context: AccessContext,
 ): Promise<Result<null>> {
   const index = await readTripIndex(tripIndexUrl(opts.podRoot, opts.trip.slug), {
     fetch: opts.fetch,
   });
   if (!index.ok) return index;
 
-  const accessOptions = { fetch: opts.fetch, webId: opts.webId };
+  const accessOptions = { fetch: opts.fetch, webId: opts.webId, context };
   const setAccess = status === "published" ? makePublic : makePrivate;
   for (const row of index.value.entries) {
     const result = await setAccess(documentUrlOf(row.entryResource), accessOptions);
@@ -281,22 +284,45 @@ async function reconcileIndexedEntries(
 }
 
 /** trip.ttl and entries.ttl read follows the status where WAC would inherit it. */
-async function grantTripDocuments(opts: PublishTripOptions, status: Status): Promise<Result<null>> {
+async function grantTripDocuments(
+  opts: PublishTripOptions,
+  status: Status,
+  context: AccessContext,
+): Promise<Result<null>> {
   const urls = [tripUrl(opts.podRoot, opts.trip.slug), tripIndexUrl(opts.podRoot, opts.trip.slug)];
   for (const url of urls) {
     const granted = await setInheritedPublicRead(url, status === "published", {
       fetch: opts.fetch,
       webId: opts.webId,
+      context,
     });
     if (!granted.ok) return granted;
   }
   return ok(null);
 }
 
+/** The container, every indexed entry, then trip.ttl and entries.ttl, sharing one
+ *  detection and ancestor walk. ./notes.md#one-publish-detects-and-walks-once */
+async function reconcileAll(opts: PublishTripOptions, status: Status): Promise<Result<null>> {
+  const context: AccessContext = {};
+  const container = tripContainerUrl(opts.podRoot, opts.trip.slug);
+  const acl = await reconcile({
+    fetch: opts.fetch,
+    resource: container,
+    status,
+    webId: opts.webId,
+    context,
+  });
+  if (!acl.ok) return acl;
+  const entries = await reconcileIndexedEntries(opts, status, context);
+  if (!entries.ok) return entries;
+  return grantTripDocuments(opts, status, context);
+}
+
 /**
- * §5's transaction: flip `dy:status`, reconcile the trip's CONTAINER ACL, and
- * add/remove the diary row — all three, in order. A step that fails reports
- * what already completed; a retry converges, since every step is idempotent.
+ * §5's transaction: flip `dy:status`, reconcile access, and add/remove the diary
+ * row. Unpublish revokes BEFORE trip.ttl says draft, so a failure never leaves
+ * public what the trip calls private. ./notes.md#unpublish-revokes-first
  */
 async function publishStatus(opts: PublishTripOptions, status: Status): Promise<PublishTripReport> {
   const stamp = (opts.now ?? nowIso)();
@@ -316,25 +342,23 @@ async function publishStatus(opts: PublishTripOptions, status: Status): Promise<
     return stoppedAt("trip", error, "retry");
   }
 
+  const revoking = status === "draft";
+  if (revoking) {
+    const acl = await reconcileAll(opts, status);
+    if (!acl.ok) return stoppedAt("acl", acl.error, recoveryForWrite(acl.error));
+    completed.push("acl");
+  }
+
   const put = await putTrip(opts.fetch, stamped, url, { etag: opts.etag });
   if (!put.ok) return stoppedAt("trip", put.error, recoveryForWrite(put.error));
   completed.push("trip");
   const etag = put.value.etag;
 
-  const acl = await reconcile({
-    fetch: opts.fetch,
-    resource: tripContainerUrl(opts.podRoot, stamped.slug),
-    status,
-    webId: opts.webId,
-  });
-  if (!acl.ok) return stoppedAt("acl", acl.error, recoveryForWrite(acl.error), etag);
-
-  const entries = await reconcileIndexedEntries(opts, status);
-  if (!entries.ok) return stoppedAt("acl", entries.error, recoveryForWrite(entries.error), etag);
-  const documents = await grantTripDocuments(opts, status);
-  if (!documents.ok)
-    return stoppedAt("acl", documents.error, recoveryForWrite(documents.error), etag);
-  completed.push("acl");
+  if (!revoking) {
+    const acl = await reconcileAll(opts, status);
+    if (!acl.ok) return stoppedAt("acl", acl.error, recoveryForWrite(acl.error), etag);
+    completed.push("acl");
+  }
 
   const diary =
     status === "published"

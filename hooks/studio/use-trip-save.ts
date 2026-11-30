@@ -131,6 +131,17 @@ function announcePublish(report: PublishTripReport, status: Status): TripSaveOut
     return { tone: "ok", text: status === "published" ? "Published." : "Moved to drafts." };
   }
   const detail = describe(failure.error);
+  // Unpublish revokes first, so a failure at any step may leave it part-way.
+  const unpublishing = status === "draft" && failure.step !== "revalidate";
+  if (unpublishing && (failure.step !== "trip" || report.completed.includes("acl"))) {
+    return {
+      tone: "problem",
+      text:
+        "Unpublishing did not finish: parts of the trip may already be private, but it is not " +
+        "fully moved to drafts. Save it as a draft again to complete it.",
+      detail,
+    };
+  }
   switch (failure.step) {
     case "trip":
       return {

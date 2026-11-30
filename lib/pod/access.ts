@@ -5,7 +5,7 @@
  */
 
 // DETECT THE MECHANISM ONLY ON POSITIVE EVIDENCE, NEVER BY SNIFFING rel="acl" (decisions §40).
-// ./notes.md#why-the-container-path-is-not-a-mechanism-branch
+// ./notes.md#detecting-the-mechanism-on-positive-evidence-only
 
 // Every method verifies the RESULT rather than the status code, and NEITHER
 // KIND OF EVIDENCE IS PROOF OF ENFORCEMENT: the only proof is a request from
@@ -60,6 +60,15 @@ export type AccessOptions = {
    *  Control in an ACL this module rewrites — never to decide authorisation,
    *  which is the Pod's job and only the Pod's. */
   webId?: string;
+  /** One operation's memo, shared by every call in it. ./notes.md#one-publish-detects-and-walks-once */
+  context?: AccessContext;
+};
+
+/** Filled lazily, so a caller passes `{}`. Never reuse one across operations. */
+export type AccessContext = {
+  mechanism?: "wac" | "acp";
+  ancestors?: Map<string, Result<boolean>>;
+  acrs?: Map<string, SolidDataset | null>;
 };
 
 export type CreateContainerOptions = AccessOptions & {
@@ -210,6 +219,21 @@ async function detectOnce(url: string, fetch: PodFetch): Promise<Result<Mechanis
   return mechanism.ok ? mechanism : err(await readFailure(url, fetch, mechanism.error));
 }
 
+/** The operation's mechanism if already detected; otherwise `detect`, remembered. */
+async function mechanismOf(
+  url: string,
+  opts: AccessOptions,
+  detect: typeof detectOnce = detectOnce,
+): Promise<Result<Mechanism>> {
+  const known = opts.context?.mechanism;
+  if (known) return ok(known);
+  const found = await detect(url, opts.fetch);
+  if (found.ok && opts.context) opts.context.mechanism = found.value;
+  return found;
+}
+
+const NEEDS_WEBID = "the owner's webId, to check ACP ancestors";
+
 /** On ACP a document is only as private as its ancestors' member policies.
  *  ./notes.md#documents-on-acp-are-walked */
 async function walkIfAcp(
@@ -218,16 +242,14 @@ async function walkIfAcp(
   mechanism: Mechanism,
 ): Promise<Result<null>> {
   if (mechanism !== "acp") return ok(null);
-  if (!opts.webId) {
-    return err(unverified(url, "the owner's webId, to check ACP ancestors", "no webId was given"));
-  }
-  return acpAncestorWalk(url, { fetch: opts.fetch, webId: opts.webId });
+  if (!opts.webId) return err(unverified(url, NEEDS_WEBID, "no webId was given"));
+  return acpAncestorWalk(url, { ...opts, webId: opts.webId });
 }
 
 /**
  * "acp" only when the access control resource was read; "wac" only when a WAC ACL
  * was read; anything else is an error, never a guess. Call it on a target that exists.
- * ./notes.md#why-the-container-path-is-not-a-mechanism-branch
+ * ./notes.md#detecting-the-mechanism-on-positive-evidence-only
  */
 export async function detectMechanism(
   url: string,
@@ -451,12 +473,14 @@ async function checkAncestor(
  */
 export async function acpAncestorWalk(
   url: string,
-  opts: { fetch: PodFetch; webId: string },
+  opts: { fetch: PodFetch; webId: string; context?: AccessContext },
 ): Promise<Result<null>> {
   if (!toUrl(url)) return err(unverified(url, "an absolute URL", "not a URL"));
-  const cache = new Map<string, SolidDataset | null>();
+  const cache = opts.context ? (opts.context.acrs ??= new Map()) : new Map();
+  const memo = opts.context ? (opts.context.ancestors ??= new Map()) : new Map();
   for (let current = parentOf(url); current; current = parentOf(current)) {
-    const checked = await checkAncestor(current, opts, cache);
+    const checked = memo.get(current) ?? (await checkAncestor(current, opts, cache));
+    memo.set(current, checked);
     if (!checked.ok) return err(checked.error);
     if (checked.value) return ok(null);
   }
@@ -629,7 +653,7 @@ export async function resolveContainerAcl(
     // Positive evidence #2: no ACL of its own, but an ancestor's WAC ACL was
     // fetched and parsed. hasAccessibleAcl appears here ONLY as the type guard
     // the library requires for aclUrl to be a string — never as evidence.
-    // ./notes.md#document-versus-container-is-the-only-branch-and-never-the-server
+    // ./notes.md#resource-kind-and-mechanism-are-the-two-branches
     acl = createAclFromFallbackAcl(withAcl);
     aclUrl = getSourceUrl(acl);
     precondition = { create: true };
@@ -735,7 +759,7 @@ async function setContainerAccess(
   // Detect only once WAC refuses, so a WAC run sends exactly today's requests.
   const resolved = await resolveContainerAcl(fetch, url);
   if (!resolved.ok) {
-    const mechanism = await detectMechanism(url, fetch);
+    const mechanism = await mechanismOf(url, opts, detectMechanism);
     if (mechanism.ok && mechanism.value === "acp") return acpContainerAccess(url, opts);
     return err(resolved.error);
   }
@@ -915,10 +939,18 @@ async function setDocumentPublicRead(
   known?: Mechanism,
 ): Promise<Result<AccessState>> {
   const { fetch } = opts;
+  // No webId: ACP is refused before the apply writes; an unknown mechanism waits for it.
+  let before = known;
+  if (!opts.webId && !before) {
+    const found = await mechanismOf(url, opts);
+    if (found.ok) before = found.value;
+  }
+  if (!opts.webId && before === "acp")
+    return err(unverified(url, NEEDS_WEBID, "no webId was given"));
   const applied = await applyDocumentPublicRead(url, fetch, read);
   if (!applied.ok) return err(applied.error);
   // After the apply half, which decides a refusal first; detected once either way.
-  const detected = known ? ok(known) : await detectOnce(url, fetch);
+  const detected = before ? ok(before) : await mechanismOf(url, opts);
   if (!detected.ok) return err(detected.error);
   const mechanism = detected.value;
 
@@ -990,7 +1022,7 @@ export async function getAccess(url: string, opts: AccessOptions): Promise<Resul
   }
   let mechanism: Mechanism | null = null;
   if (!wacAllow.named) {
-    const detected = await detectOnce(url, opts.fetch);
+    const detected = await mechanismOf(url, opts);
     if (!detected.ok) return err(detected.error);
     mechanism = detected.value;
   }
@@ -1042,9 +1074,9 @@ export type InheritedPublicRead =
 export async function setInheritedPublicRead(
   url: string,
   read: boolean,
-  opts: { fetch: PodFetch; webId: string },
+  opts: { fetch: PodFetch; webId: string; context?: AccessContext },
 ): Promise<Result<InheritedPublicRead>> {
-  const mechanism = await detectOnce(url, opts.fetch);
+  const mechanism = await mechanismOf(url, opts);
   if (!mechanism.ok) return err(mechanism.error);
   if (mechanism.value === "wac") return ok({ url, governedBy: "container" });
   const set = await setDocumentPublicRead(url, opts, read, "acp");

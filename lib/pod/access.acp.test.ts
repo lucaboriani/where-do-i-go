@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+/* eslint-disable-next-line no-restricted-imports --
+   Reads the ACR back to check access.ts's own writes. Remove if access.ts exports a read-back. */
 import { getResourceInfoWithAcr, hasAccessibleAcr } from "@inrupt/solid-client/acp/acp";
 import { describe, expect, it } from "vitest";
 import {
@@ -674,6 +676,21 @@ describe("documents on ACP", () => {
     const patchAt = pod.calls.findIndex((c) => c.method === "PATCH");
     expect(lastGet && lastGet.i).toBeGreaterThan(patchAt);
     expect(pod.calls).toContainEqual({ method: "GET", url: `${AUTHZ}ACR-ID-4` }); // the walk read the parent's ACR
+  });
+
+  it.each([
+    ["makePublic", false, (pod: FakePod) => makePublic(DOC, { fetch: pod.fetch })],
+    ["makePrivate", true, (pod: FakePod) => makePrivate(DOC, { fetch: pod.fetch })],
+    ["setInheritedPublicRead", false, (pod: FakePod) =>
+      setInheritedPublicRead(DOC, true, { fetch: pod.fetch } as { fetch: typeof pod.fetch; webId: string })],
+  ])("%s on ACP with no webId is refused before any ACR write", async (_n, granted, run) => {
+    const pod = docPod({ granted });
+    const r = await run(pod);
+
+    expect(r.ok).toBe(false);
+    if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+    expect(`${r.error.expected} ${r.error.found}`).toMatch(/webId/i);
+    expect(pod.calls.filter((c) => c.method !== "GET" && c.method !== "HEAD")).toEqual([]);
   });
 
   it("setInheritedPublicRead on ACP grants, verifies, and returns governedBy 'own'", async () => {

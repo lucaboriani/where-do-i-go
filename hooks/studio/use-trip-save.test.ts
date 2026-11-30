@@ -439,6 +439,30 @@ describe("useTripSave — a status change never goes through a bare saveTrip", (
     // The trip itself was written, so the next save conditions on its etag.
     expect(result.current.target?.etag).toBe('"p1"');
   });
+
+  it('hook: an unpublish "acl" failure has its own wording, never "publish again"', async () => {
+    // Revocation now precedes the trip.ttl write, so nothing completed.
+    unpublishTripMock.mockResolvedValue(
+      publishReport({
+        completed: [],
+        failed: { step: "acl", error: { kind: "http", url: `${POD}x`, status: 500 } },
+        recovery: "retry",
+      }),
+    );
+    const { result } = await mount({
+      initial: { trip: trip({ status: "published" }), etag: '"v1"' },
+      values: values({ status: "draft" }),
+    });
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(unpublishTripMock).toHaveBeenCalledTimes(1);
+    expect(result.current.outcome?.tone).toBe("problem");
+    expect(result.current.outcome?.text).not.toMatch(/publish again/i);
+    expect(result.current.outcome?.text).toMatch(/unpublish|draft/i);
+  });
 });
 
 describe("useTripSave — after an unfinished publish, the next save finishes it", () => {
