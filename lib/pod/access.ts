@@ -279,9 +279,10 @@ function evaluateAcr(
       violations.push(`${ref}: referenced but cannot be evaluated`);
       continue;
     }
-    // Dual-typed refs are both: always follow apply/access, and check as a policy too.
-    if (isA(control, ACP.Policy)) via.set(ref, ref);
-    for (const p of refsOf(control, [ACP.apply, ACP.access], ref, violations)) via.set(p, ref);
+    // Always follow apply/access; a Policy-typed or dead-end ref is evaluated as a policy too.
+    const targets = refsOf(control, [ACP.apply, ACP.access], ref, violations);
+    if (isA(control, ACP.Policy) || targets.length === 0) via.set(ref, ref);
+    for (const p of targets) via.set(p, ref);
   }
   for (const [policy, ref] of via) {
     const v = policyViolation(policy, lookup, webId);
@@ -354,8 +355,17 @@ async function resolveAcrReferences(
   }
 }
 
+// URL.parse / URL.canParse need Safari 17+; this module runs in the browser.
+const toUrl = (url: string): URL | null => {
+  try {
+    return new URL(url);
+  } catch {
+    return null;
+  }
+};
+
 const parentOf = (url: string): string | null => {
-  const u = URL.parse(url);
+  const u = toUrl(url);
   if (!u || u.pathname === "/") return null;
   return new URL(u.pathname.endsWith("/") ? ".." : ".", u).href;
 };
@@ -391,7 +401,7 @@ export async function acpAncestorWalk(
   url: string,
   opts: { fetch: PodFetch; webId: string },
 ): Promise<Result<null>> {
-  if (!URL.canParse(url)) return err(unverified(url, "an absolute URL", "not a URL"));
+  if (!toUrl(url)) return err(unverified(url, "an absolute URL", "not a URL"));
   const cache = new Map<string, SolidDataset | null>();
   for (let current = parentOf(url); current; current = parentOf(current)) {
     const checked = await checkAncestor(current, opts, cache);

@@ -484,3 +484,38 @@ describe("acpAncestorWalk: further grants and input", () => {
     expect(pod.calls).toEqual([]);
   });
 });
+
+/* ------------------------------------------------ fix round 2: policies without a type */
+
+describe("untyped policies are still policies", () => {
+  /** A public-read allow policy with NO rdf:type, hung off `acr` at `pred`. */
+  const untyped = (acr: string, pred: string) => `${PFX}
+<${acr}> ${pred} <${acr}#pub> .
+<${acr}#pub> acp:allow acl:Read; acp:anyOf <${acr}#pm> .
+<${acr}#pm> a acp:Matcher; acp:agent acp:PublicAgent .`;
+
+  it("refuses an untyped public policy under acp:access on the ACR itself", async () => {
+    const extra = untyped(ESS_ACR, "acp:access");
+    const body = `${ROOT_ACR_BODY}\n${extra}\n`;
+    expect(extra).toContain("#pub> acp:allow");
+    expect(extra).not.toMatch(/#pub> a /);
+
+    expect(acpOwnerOnlyViolation(await acrOf(rootWith(body), ESS_ROOT), OWNER)).toContain("#pub");
+  });
+
+  it("refuses an ancestor passing an untyped public policy down via acp:memberAccessControl", async () => {
+    const pod = essPod();
+    const acr = `${AUTHZ}ACR-ID-6`;
+    const extra = untyped(acr, "acp:memberAccessControl");
+    expect(extra).toContain(`memberAccessControl <${acr}#pub>`);
+    expect(extra).not.toMatch(/#pub> a /);
+    const own = edited(CHILD_ACR_BODY, `<${AUTHZ}ACR-ID-4>`, `<${acr}>`);
+    container(pod, `${ESS_ROOT}trips/a/`, 6, `${own}\n${extra}`);
+    container(pod, `${ESS_ROOT}trips/`, 7);
+
+    const r = await acpAncestorWalk(`${ESS_ROOT}trips/a/doc.ttl`, { fetch: pod.fetch, webId: OWNER });
+    expect(r.ok).toBe(false);
+    if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+    expect(r.error.found).toContain("#pub");
+  });
+});

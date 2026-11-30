@@ -1095,7 +1095,10 @@ ACR thing's `accessControl` / `memberAccessControl` / `access` / `accessMembers`
 why the ACP terms live in `lib/vocab.ts`. `accessMembers` is the policy-direct twin of
 `memberAccessControl`, so it counts in both the "all" and the member scope; omitting it let a public
 member policy pass the walk unseen. Every ref is followed via `acp:apply` / `acp:access`, and a ref
-typed `acp:Policy` is also checked directly, so a dual-typed ref cannot hide its `apply`. Anything not found fails closed, and so does an ACR whose document does
+typed `acp:Policy` is also checked directly, so a dual-typed ref cannot hide its `apply`. A ref that is neither typed
+`acp:Policy` nor leads anywhere via `apply`/`access` is evaluated as a policy as well: an untyped
+`acp:access <#pub>` carrying `acp:allow` was otherwise skipped, a false pass. Untyped, it is reported
+as "cannot be evaluated". Anything not found fails closed, and so does an ACR whose document does
 not describe its own URL.
 
 An allow policy passes only when every `allOf`/`anyOf` matcher has exactly one `acp:agent`, equal to
