@@ -358,7 +358,8 @@ One addition, for ACP (`docs/decisions.md` §40): `setInheritedPublicRead(url, r
 *document* that WAC makes public through its container's default (diary, trip, index, media
 derivatives). On WAC it is a no-op and says so (`governedBy: "container"`), never claiming the
 requested `read`. On ACP, where containers stay owner-only, it grants or revokes the document's
-own public read and verifies it, ancestors included (`governedBy: "own"`).
+own public read and verifies it, ancestors included (`governedBy: "own"`). The mechanism is
+detected inside `access.ts` only, once per operation, on positive evidence.
 
 ### First-run setup
 

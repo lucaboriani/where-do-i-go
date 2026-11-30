@@ -839,7 +839,7 @@ build with the message naming `POD_ROOT` and the fix: a misconfigured Pod must n
 
 ## 40. ACP Pods use per-file public grants; §19 is reversed for the container path
 
-**Decided 2026-11-18 by the owner; not yet implemented** — spec
+**Decided 2026-11-18 by the owner; implemented on `docs/acp-support-plan`** — spec
 `docs/superpowers/specs/2026-11-18-acp-support-design.md`, plan
 `docs/superpowers/plans/2026-11-18-acp-support.md`.
 
@@ -861,3 +861,29 @@ reports success while the file stays public). So ACP cannot copy WAC's container
 - Product change: a trip is always **created as a draft**; a status change in the trip editor goes
   through publish/unpublish, never a bare PUT (this also fixes a WAC bug where a trip switched to
   Draft in the editor stayed public).
+
+**What was built.**
+
+- `detectMechanism` runs only after the WAC ACL read refuses, so WAC requests are unchanged. It runs
+  once per operation; a detection failure is an error, never a fallback to WAC.
+- ACP owner-only check: resolves cross-document policy refs (same origin as the referencing ACR
+  document) and refuses blank nodes, `acp:accessMembers` grants, dual-typed refs and untyped direct
+  policies. It walks ancestors up to `pim:Storage`.
+- `setInheritedPublicRead` is a no-op on WAC and a verified grant on ACP. Callers grant the diary,
+  `trip.ttl` and `entries.ttl` (in publish), the `entries.ttl` create, and the media derivatives;
+  publish requires `webId`.
+- Trips are always created as drafts. An unfinished publish routes the next save through
+  publish/unpublish.
+- On WAC, a WAC-Allow header without `public=` is server evidence (not public); on ACP it falls back
+  to the rules check.
+
+**Known limits.**
+
+- The owner-only check falsely refuses a zero-agent matcher, which a library revoke can leave on a
+  container once it was made public. Documents are unaffected.
+- `universalAccess` on WAC swallows ACL save failures; the WAC-Allow read-back catches them.
+
+**CSS in ACP mode was not used as an integration target.** ESS was measured directly, and the ACP
+fixtures are real ESS captures; an emulation would test CSS's ACP, not the server in use. The
+integration suites therefore cover WAC on CSS, and ACP is covered by captured-ESS fixtures plus the
+owner's manual check (phase-0-spike.md).

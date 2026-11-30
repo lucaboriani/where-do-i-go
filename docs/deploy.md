@@ -133,13 +133,14 @@ truth for what was actually tested, not this summary.
 - **Community Pods** (e.g. solidcommunity.net) — not separately verified by the spike, but
   they run the same Community Solid Server as the local dev target, so the WAC findings apply.
 
-**WAC vs. ACP:** `lib/pod/access.ts` is the only module that touches access control, and it
-never branches on which mechanism a Pod uses — it goes through `@inrupt/solid-client`'s
-`universalAccess`, which the spike confirmed works unchanged against both. Access is enforced
+**WAC vs. ACP:** `lib/pod/access.ts` is the only module that touches access control, and the
+only one that knows the mechanism (decisions §40). It detects it on positive evidence, never from
+a header. On WAC, containers grant public read by default; on ACP, containers stay owner-only and
+each public document gets its own verified grant, so listings stay closed. Access is enforced
 by the Pod either way; the studio's owner check is UX, not the security boundary
 (`CLAUDE.md`, invariant 5). One nuance: a `rel="acl"` Link header does **not** imply WAC — ESS
-sends one too, pointing at an ACP control resource — so nothing in this codebase sniffs that
-header to decide behaviour.
+sends one too, pointing at an ACP control resource — so detection never sniffs that
+header.
 
 ## 8. Operations
 

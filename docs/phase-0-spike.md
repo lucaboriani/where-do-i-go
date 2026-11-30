@@ -266,9 +266,9 @@ ANON GET draft entry       -> 401   still denied
 OWNER GET entries/         -> 200   studio can still enumerate
 ```
 
-ACP has no `accessTo`/`default` split of this shape, so **the equivalent fix on ESS is
-untested**. Until it is, assume draft slugs are visible to anyone who enumerates the container
-on a hosted Pod.
+ACP has no `accessTo`/`default` split of this shape. **Superseded by decisions §40:** on ACP
+containers stay owner-only and each public document gets its own grant, so listings are closed.
+(Manual verification on the owner's Pod: pending.)
 
 ### Preconditions
 

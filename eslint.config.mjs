@@ -128,7 +128,7 @@ const eslintConfig = defineConfig([
               name: "@inrupt/solid-client",
               importNames: ACL_PRIMITIVES,
               message:
-                "Access control goes through lib/pod/access.ts only — the four-method interface in docs/data-model.md §5. Mechanisms differ per server (WAC vs ACP) and are not reliably detectable; see decisions.md §19.",
+                "Access control goes through lib/pod/access.ts only — the four-method interface in docs/data-model.md §5. Mechanisms differ per server (WAC vs ACP) and are detected inside access.ts on positive evidence only; see decisions.md §40.",
             },
           ],
         },
@@ -316,7 +316,7 @@ const eslintConfig = defineConfig([
               name: "@inrupt/solid-client",
               importNames: ACL_PRIMITIVES,
               message:
-                "Access control goes through lib/pod/access.ts only — the four-method interface in docs/data-model.md §5. Mechanisms differ per server (WAC vs ACP) and are not reliably detectable; see decisions.md §19.",
+                "Access control goes through lib/pod/access.ts only — the four-method interface in docs/data-model.md §5. Mechanisms differ per server (WAC vs ACP) and are detected inside access.ts on positive evidence only; see decisions.md §40.",
             },
             MAPLIBRE_PATH,
           ],
