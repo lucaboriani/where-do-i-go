@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   acpAncestorWalk,
   acpOwnerOnlyViolation,
+  createContainer,
   detectMechanism,
+  initialiseContainers,
   resolveContainerAcl,
 } from "@/lib/pod/access";
 
@@ -517,5 +519,104 @@ describe("untyped policies are still policies", () => {
     expect(r.ok).toBe(false);
     if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
     expect(r.error.found).toContain("#pub");
+  });
+});
+
+/* --------------------------------------------------- Task 4: the ACP container path */
+
+describe("the ACP container path", () => {
+  const OWNER_STATE = {
+    read: false,
+    append: false,
+    write: false,
+    inherits: false,
+    inheritsVerifiedBy: "notApplicable",
+    verifiedBy: "rules",
+  };
+  const PUBLIC_ACR_BODY = fixture("container-public-member-acr")[6].response.body;
+
+  /** `url` does not exist yet: the first HEAD is 404, PUT creates it, then it answers with its own ACR. */
+  function newContainer(pod: FakePod, url: string, n: number, body?: string): void {
+    container(pod, url, n, body);
+    pod.once("HEAD", url, { status: 404 }).put("PUT", url, { status: 201 });
+  }
+  const writes = (pod: FakePod, pred: (u: string) => boolean) =>
+    pod.calls.filter((c) => c.method !== "GET" && c.method !== "HEAD" && pred(c.url));
+  const isAcr = (u: string) => u.startsWith(AUTHZ);
+  const TRAVEL = `${ESS_ROOT}travel/`;
+
+  it("createContainer on ACP creates, checks, and sends no ACR write", async () => {
+    const pod = essPod();
+    newContainer(pod, TRAVEL, 10);
+    const r = await createContainer(TRAVEL, { fetch: pod.fetch, webId: OWNER });
+
+    expect(r).toEqual({ ok: true, value: { url: TRAVEL, ...OWNER_STATE } });
+    expect(pod.calls).toContainEqual({ method: "PUT", url: TRAVEL });
+    expect(pod.calls).toContainEqual({ method: "GET", url: `${AUTHZ}ACR-ID-10` });
+    expect(writes(pod, isAcr)).toEqual([]);
+    expect(writes(pod, (u) => u.endsWith(".acl"))).toEqual([]);
+  });
+
+  it("createContainer on ACP with no webId errs, naming the webId", async () => {
+    const pod = essPod();
+    newContainer(pod, TRAVEL, 10);
+    const r = await createContainer(TRAVEL, { fetch: pod.fetch });
+
+    expect(r.ok).toBe(false);
+    if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+    expect(`${r.error.expected} ${r.error.found}`).toMatch(/webId/i);
+    expect(writes(pod, isAcr)).toEqual([]);
+  });
+
+  it("createContainer on ACP refuses a container whose ACR grants the public, deleting nothing", async () => {
+    const pod = essPod();
+    expect(PUBLIC_ACR_BODY).toContain("#pubMembers"); // the recorded post-grant state
+    newContainer(pod, TRAVEL, 5, PUBLIC_ACR_BODY);
+    const r = await createContainer(TRAVEL, { fetch: pod.fetch, webId: OWNER });
+
+    expect(r.ok).toBe(false);
+    if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+    expect(r.error.found).toContain("pubMembers");
+    expect(pod.calls.filter((c) => c.method === "DELETE")).toEqual([]);
+    expect(writes(pod, isAcr)).toEqual([]);
+  });
+
+  describe("initialiseContainers", () => {
+    const POD = `${ESS_ROOT}pod/`;
+    /** Four new containers, each owner-only on its own; `pod/` above them is the ancestor under test. */
+    function initPod(ancestorBody?: string): FakePod {
+      const pod = essPod();
+      container(pod, POD, ancestorBody ? 5 : 14, ancestorBody);
+      ["travel/", "travel/trips/", "travel/media/", "travel/settings/"].forEach((seg, i) => {
+        newContainer(pod, `${POD}${seg}`, 10 + i);
+      });
+      return pod;
+    }
+    const init = (pod: FakePod) => initialiseContainers({ fetch: pod.fetch, podRoot: POD, webId: OWNER });
+
+    it("reports all four containers when every ancestor is owner-only", async () => {
+      const pod = initPod();
+      const r = await init(pod);
+
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(r.value.containers.map((c) => c.url)).toEqual(
+        ["travel/", "travel/trips/", "travel/media/", "travel/settings/"].map((x) => `${POD}${x}`),
+      );
+      expect(r.value.containers.every((c) => c.inherits === false)).toBe(true);
+      expect(writes(pod, isAcr)).toEqual([]);
+    });
+
+    it("refuses when an ancestor passes public read down", async () => {
+      expect(PUBLIC_ACR_BODY).toContain("#pubMembers");
+      const pod = initPod(PUBLIC_ACR_BODY);
+      const r = await init(pod);
+
+      expect(r.ok).toBe(false);
+      if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+      expect(r.error.url).toBe(POD);
+      expect(r.error.found).toContain("pubMembers");
+      expect(writes(pod, isAcr)).toEqual([]);
+    });
   });
 });

@@ -466,6 +466,36 @@ export async function createContainer(
   return setContainerAccess(url, opts, opts.publicChildren ?? true);
 }
 
+/** ACP: no ACR write, only the owner-only check; the WAC public-children shape
+ *  is not expressible here. ./notes.md#acp-containers-stay-owner-only */
+async function acpContainerAccess(url: string, opts: AccessOptions): Promise<Result<AccessState>> {
+  const expected = "an owner-only access control resource (and the owner's webId to check it)";
+  const { fetch, webId } = opts;
+  if (!webId) return err(unverified(url, expected, "no webId was given, so ACP cannot be checked"));
+  let info: Awaited<ReturnType<typeof acp.getResourceInfoWithAcr>>;
+  try {
+    info = await acp.getResourceInfoWithAcr(url, { fetch });
+  } catch (cause) {
+    return err(toPodError(url, cause));
+  }
+  if (!acp.hasAccessibleAcr(info)) {
+    return err(unverified(url, expected, "no readable access control resource"));
+  }
+  const resolved = await resolveAcrReferences(info, { fetch, webId }, "all");
+  const violation = ownerOnly(info, webId, resolved, "all");
+  if (violation) return err(unverified(url, expected, violation));
+  return ok({ url, ...ACP_CONTAINER_STATE });
+}
+
+const ACP_CONTAINER_STATE = {
+  read: false,
+  append: false,
+  write: false,
+  inherits: false,
+  inheritsVerifiedBy: "notApplicable",
+  verifiedBy: "rules",
+} as const;
+
 /* ------------------------------------------------ containers, access control */
 
 /**
@@ -650,9 +680,13 @@ async function setContainerAccess(
   publicInherit: boolean,
 ): Promise<Result<AccessState>> {
   const { fetch } = opts;
-
+  // Detect only once WAC refuses, so a WAC run sends exactly today's requests.
   const resolved = await resolveContainerAcl(fetch, url);
-  if (!resolved.ok) return err(resolved.error);
+  if (!resolved.ok) {
+    const mechanism = await detectMechanism(url, fetch);
+    if (mechanism.ok && mechanism.value === "acp") return acpContainerAccess(url, opts);
+    return err(resolved.error);
+  }
   const { aclUrl, precondition } = resolved.value;
 
   const ruled = applyContainerRules(url, resolved.value.acl, opts.webId, publicInherit);
@@ -960,6 +994,11 @@ export async function initialiseContainers(opts: {
     if (!access.ok) return err(access.error);
     containers.push(access.value);
   }
-
+  // Only the ACP path yields a container with notApplicable; its ancestors cover all four.
+  const last = containers[containers.length - 1];
+  if (last.inheritsVerifiedBy === "notApplicable") {
+    const walked = await acpAncestorWalk(last.url, opts);
+    if (!walked.ok) return err(walked.error);
+  }
   return ok({ podRoot: root, containers });
 }

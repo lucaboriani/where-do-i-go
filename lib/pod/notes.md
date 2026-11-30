@@ -1106,6 +1106,20 @@ the owner's WebID, and no `acp:client`, `acp:issuer` or `acp:vc`. `noneOf` is ig
 narrows. Deny-only policies are skipped. An allow policy with no matcher is refused. Every violation
 is reported, joined, so a public policy is named even beside an unresolvable one.
 
+## ACP containers stay owner-only
+
+Task 4, decisions §40. The WAC container shape (public read reaching the children, listing shut)
+has no verified ACP equivalent, so on ACP the container calls write no ACR at all. `setContainerAccess`
+asks `detectMechanism` once the target exists, but only after the WAC ACL read refuses: probing
+first added a HEAD on the `.acl` to every WAC run, which the CSS precondition test forbids. On `acp` it runs the owner-only check (with
+cross-document resolution) and returns read/append/write and `inherits` false,
+`inheritsVerifiedBy: "notApplicable"`, `verifiedBy: "rules"`. A public grant is refused, never
+deleted. ACP needs the owner's `webId`, so its absence is an error. An unknown mechanism returns the WAC
+refusal unchanged, so the WAC path is byte-for-byte as before. `initialiseContainers` then runs
+`acpAncestorWalk` on `travel/settings/`: the deepest container's ancestors include the other three,
+and a public member policy above them would reach everything below. This supersedes the "not a
+mechanism branch" rule for ACP containers only; documents still go through `universalAccess`.
+
 ## Blank-node references fail closed
 
 `getUrlAll` returns only named nodes, so a blank-node object under any ACP reference predicate
