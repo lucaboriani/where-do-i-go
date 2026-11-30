@@ -210,7 +210,7 @@ caller is anonymous, so an anonymous 401 cannot distinguish "private" from "abse
 
 §7.5 says registrations are appended to the profile-linked type index. On ESS:
 
-- The WebID profile at `https://id.inrupt.com/zpr` **is not a Pod resource** — it is served by
+- The WebID profile at `https://id.example/owner` **is not a Pod resource** — it is served by
   the identity provider, and `PATCH` returns **405 Method Not Allowed**. It cannot be modified
   to add `solid:publicTypeIndex`.
 - It declares no `solid:publicTypeIndex` (same as CSS), but unlike CSS there is no way for the

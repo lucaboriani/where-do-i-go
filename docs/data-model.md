@@ -255,8 +255,8 @@ prevents the public site from leaking a draft, not the Pod from doing so.
 
 On WAC the fix is to grant the public `acl:default` on the container **without**
 `acl:accessTo` — children stay readable, the listing closes, the authenticated studio still
-enumerates. Verified. **The ACP equivalent is untested**, so on a hosted Pod assume draft slugs
-are discoverable until proven otherwise, and do not put anything in a slug you would not publish.
+enumerates. Verified. On ACP, listings stay owner-only too: containers are never granted, so
+draft slugs are not listable (`docs/decisions.md` §40).
 
 ### Media is one global container
 
@@ -325,9 +325,10 @@ stays protected, draft existence and title do not (§4, `docs/decisions.md` §20
 | `/travel/media-private/`, if used | no | no | owner |
 
 In WAC terms that is the public getting `acl:default` on each container without `acl:accessTo`:
-children are readable, the listing is not. Verified on Community Solid Server; **no verified ACP
-equivalent exists**, so on an ACP Pod this shape is unproven and `lib/pod/access.ts` reports
-`accessUnverified` rather than granting something wider that nobody has measured.
+children are readable, the listing is not. Verified on Community Solid Server. On ACP, containers
+stay owner-only and documents get per-file public grants through `setInheritedPublicRead` /
+`makePublic` in `lib/pod/access.ts`, verified by the rules read-back and the ancestor walk to
+`pim:Storage`; see `docs/decisions.md` §40.
 
 Each container needs its own ACL. Inheritance reaches arbitrary depth — an ACL on
 `/travel/trips/` alone makes a document three levels below it readable — but a container with no
