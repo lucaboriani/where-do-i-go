@@ -1503,3 +1503,14 @@ No `skipped` field, unlike `StudioTripsState`: the first unreadable member
 fails the whole state. A trip's entries are few enough, and each one
 represents a document the owner is actively trying to see or edit, that
 silently dropping one is a worse surprise than a shown error.
+
+# `use-trip-save`
+
+## storedStatus is state, and an unfinished acl keeps it old
+
+`storedStatus` and the ETag live in state, updated after every write that reached the trip: the
+`initial` trip is never re-read. After an `acl`/`diary` failure the trip is written but its
+visibility is not, so `storedStatus` stays put: the next save is again a status change and
+re-runs publish/unpublish, which is idempotent, with the new ETag.
+
+After an unfinished publish or unpublish (`acl`/`diary`) an `unfinished` flag routes the next save through publish/unpublish by the form's status, even back to the old one, until one completes: a plain save would leave granted documents public, or revoked ones private. Unpublish revokes first, so the flag is also set when `acl` completed and `trip.ttl` then failed; with `trip.ttl` unwritten, `storedStatus` and the ETag stay where they were. Only that `trip` failure with recovery `refetch` asks for a reload — an `acl` 412 never sent the trip's ETag, so it gets the ordinary unfinished-unpublish message.

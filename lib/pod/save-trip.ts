@@ -4,7 +4,14 @@
  * (./notes.md#savetrip-does-not-call-ensurepodinitialised); `reconcile` is the
  * convergent ACL step, routed around `rebuildIndex`.
  */
-import { createContainer, makePublic, makePrivate, type AccessState } from "./access";
+import {
+  createContainer,
+  makePublic,
+  makePrivate,
+  setInheritedPublicRead,
+  type AccessContext,
+  type AccessState,
+} from "./access";
 import { addTripToDiary, removeTripFromDiary } from "./diary";
 import { documentUrlOf } from "./entry-model";
 import { computeIndexFromRows, serialiseIndex } from "./index-model";
@@ -31,13 +38,10 @@ export type SaveTripReport = {
   etag?: string | null;
 };
 
-export type SaveTripOptions = {
+type SaveTripBase = {
   fetch: PodFetch;
   trip: Trip;
   podRoot: string;
-  /** Absent means create; present means update, from the read that produced
-   *  the edited state — never a blind PUT (§10). */
-  etag?: string;
   webId?: string;
   now?: () => string;
   /** Step 4 on the edit path only (a create adds no diary row to invalidate).
@@ -46,11 +50,17 @@ export type SaveTripOptions = {
   revalidate?: (tags: string[]) => void | Promise<void>;
 };
 
+/** No etag means create; an etag means update and needs `storedStatus`, the
+ *  status the Pod holds now — see ./notes.md#a-status-change-is-never-a-bare-put */
+export type SaveTripOptions = SaveTripBase &
+  ({ etag?: undefined; storedStatus?: undefined } | { etag: string; storedStatus: Status });
+
 export type ReconcileOptions = {
   fetch: PodFetch;
   resource: string;
   status: Status;
-  webId?: string;
+  webId: string;
+  context?: AccessContext;
 };
 
 /* ------------------------------------------------------------------- helpers */
@@ -130,6 +140,12 @@ export async function saveTrip(opts: SaveTripOptions): Promise<SaveTripReport> {
     etag?: string | null,
   ): SaveTripReport => ({ tripUrl: url, completed, failed: { step, error }, recovery, etag });
 
+  const refusal = creating
+    ? stamped.status === "published" && "a trip is created as a draft, then published"
+    : stamped.status !== opts.storedStatus &&
+      "a status change goes through publishTrip/unpublishTrip";
+  if (refusal) return stoppedAt("trip", { kind: "shape", url, issues: [refusal] }, "none");
+
   /* -- step "container": create-only, and BEFORE any document write --------- */
 
   if (creating) {
@@ -208,19 +224,11 @@ export async function saveTrip(opts: SaveTripOptions): Promise<SaveTripReport> {
  * `makePrivate` already are.
  */
 export async function reconcile(opts: ReconcileOptions): Promise<Result<AccessState>> {
-  const accessOptions = { fetch: opts.fetch, webId: opts.webId };
+  const accessOptions = { fetch: opts.fetch, webId: opts.webId, context: opts.context };
   const publish = opts.status === "published";
-  const result = publish
-    ? await makePublic(opts.resource, accessOptions)
-    : await makePrivate(opts.resource, accessOptions);
-  if (!result.ok) return result;
-
-  // `inherits` only means something for a container (access.ts's own
-  // AccessState comment: "Containers only"). The call above already verified
-  // the write, so this states the convergence target directly for the one
-  // resource kind the field applies to.
-  const inherits = opts.resource.endsWith("/") ? publish : result.value.inherits;
-  return ok({ ...result.value, inherits });
+  return publish
+    ? makePublic(opts.resource, accessOptions)
+    : makePrivate(opts.resource, accessOptions);
 }
 
 /* ------------------------------------------------------ publish / unpublish */
@@ -242,7 +250,8 @@ export type PublishTripOptions = {
   /** Always required — publish/unpublish are updates to an existing trip.ttl,
    *  never a create (§10: never a blind PUT). */
   etag: string;
-  webId?: string;
+  /** Required: ACP needs the owner's WebID to write a policy. */
+  webId: string;
   now?: () => string;
   /** Step 4: the diary row just changed, so this fires on full success only —
    *  optional, and skipped when absent, exactly like `SaveTripOptions`. */
@@ -258,13 +267,14 @@ export type PublishTripOptions = {
 async function reconcileIndexedEntries(
   opts: PublishTripOptions,
   status: Status,
+  context: AccessContext,
 ): Promise<Result<null>> {
   const index = await readTripIndex(tripIndexUrl(opts.podRoot, opts.trip.slug), {
     fetch: opts.fetch,
   });
   if (!index.ok) return index;
 
-  const accessOptions = { fetch: opts.fetch, webId: opts.webId };
+  const accessOptions = { fetch: opts.fetch, webId: opts.webId, context };
   const setAccess = status === "published" ? makePublic : makePrivate;
   for (const row of index.value.entries) {
     const result = await setAccess(documentUrlOf(row.entryResource), accessOptions);
@@ -273,10 +283,46 @@ async function reconcileIndexedEntries(
   return ok(null);
 }
 
+/** trip.ttl and entries.ttl read follows the status where WAC would inherit it. */
+async function grantTripDocuments(
+  opts: PublishTripOptions,
+  status: Status,
+  context: AccessContext,
+): Promise<Result<null>> {
+  const urls = [tripUrl(opts.podRoot, opts.trip.slug), tripIndexUrl(opts.podRoot, opts.trip.slug)];
+  for (const url of urls) {
+    const granted = await setInheritedPublicRead(url, status === "published", {
+      fetch: opts.fetch,
+      webId: opts.webId,
+      context,
+    });
+    if (!granted.ok) return granted;
+  }
+  return ok(null);
+}
+
+/** The container, every indexed entry, then trip.ttl and entries.ttl, sharing one
+ *  detection and ancestor walk. ./notes.md#one-publish-detects-and-walks-once */
+async function reconcileAll(opts: PublishTripOptions, status: Status): Promise<Result<null>> {
+  const context: AccessContext = {};
+  const container = tripContainerUrl(opts.podRoot, opts.trip.slug);
+  const acl = await reconcile({
+    fetch: opts.fetch,
+    resource: container,
+    status,
+    webId: opts.webId,
+    context,
+  });
+  if (!acl.ok) return acl;
+  const entries = await reconcileIndexedEntries(opts, status, context);
+  if (!entries.ok) return entries;
+  return grantTripDocuments(opts, status, context);
+}
+
 /**
- * §5's transaction: flip `dy:status`, reconcile the trip's CONTAINER ACL, and
- * add/remove the diary row — all three, in order. A step that fails reports
- * what already completed; a retry converges, since every step is idempotent.
+ * §5's transaction: flip `dy:status`, reconcile access, and add/remove the diary
+ * row. Unpublish revokes BEFORE trip.ttl says draft, so a failure never leaves
+ * public what the trip calls private. ./notes.md#unpublish-revokes-first
  */
 async function publishStatus(opts: PublishTripOptions, status: Status): Promise<PublishTripReport> {
   const stamp = (opts.now ?? nowIso)();
@@ -291,22 +337,28 @@ async function publishStatus(opts: PublishTripOptions, status: Status): Promise<
     etag?: string | null,
   ): PublishTripReport => ({ tripUrl: url, completed, failed: { step, error }, recovery, etag });
 
+  if (!opts.webId) {
+    const error: PodError = { kind: "shape", url, issues: ["publishing needs the owner's webId"] };
+    return stoppedAt("trip", error, "retry");
+  }
+
+  const revoking = status === "draft";
+  if (revoking) {
+    const acl = await reconcileAll(opts, status);
+    if (!acl.ok) return stoppedAt("acl", acl.error, recoveryForWrite(acl.error));
+    completed.push("acl");
+  }
+
   const put = await putTrip(opts.fetch, stamped, url, { etag: opts.etag });
   if (!put.ok) return stoppedAt("trip", put.error, recoveryForWrite(put.error));
   completed.push("trip");
   const etag = put.value.etag;
 
-  const acl = await reconcile({
-    fetch: opts.fetch,
-    resource: tripContainerUrl(opts.podRoot, stamped.slug),
-    status,
-    webId: opts.webId,
-  });
-  if (!acl.ok) return stoppedAt("acl", acl.error, recoveryForWrite(acl.error), etag);
-
-  const entries = await reconcileIndexedEntries(opts, status);
-  if (!entries.ok) return stoppedAt("acl", entries.error, recoveryForWrite(entries.error), etag);
-  completed.push("acl");
+  if (!revoking) {
+    const acl = await reconcileAll(opts, status);
+    if (!acl.ok) return stoppedAt("acl", acl.error, recoveryForWrite(acl.error), etag);
+    completed.push("acl");
+  }
 
   const diary =
     status === "published"

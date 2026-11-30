@@ -36,6 +36,20 @@ export async function collectUploads(page: Page): Promise<Upload[]> {
   const uploads: Upload[] = [];
   await page.route("**/travel/media/**", async (route) => {
     const request = route.request();
+    // Detection HEADs a derivative never really stored; see ./notes.md#detection-head-is-fulfilled
+    if (request.method() === "HEAD" && uploads.some((u) => u.url === request.url())) {
+      await route.fulfill({
+        status: 200,
+        headers: {
+          link: `<${request.url().split("travel/media/")[0]}travel/.acl>; rel="acl"`,
+          etag: '"1"',
+          "access-control-allow-origin": E2E.siteUrl,
+          "access-control-allow-credentials": "true",
+          "access-control-expose-headers": "etag, link",
+        },
+      });
+      return;
+    }
     if (request.method() !== "PUT") {
       await route.continue();
       return;

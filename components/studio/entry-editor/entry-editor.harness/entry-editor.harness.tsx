@@ -175,6 +175,10 @@ vi.mock("@/lib/pod/access", () => {
   return {
     makePublic: record("makePublic", true),
     makePrivate: record("makePrivate", false),
+    setInheritedPublicRead: async (url: string) => ({
+      ok: true as const,
+      value: { url, governedBy: "container" as const },
+    }),
     getAccess: async (url: string) => state(url, true),
     createContainer: async (url: string) => state(url, true),
     initialiseContainers: async () => ({
@@ -224,6 +228,7 @@ export type EditorTrip = {
   name: string;
   indexUrl: string;
   entriesContainer: string;
+  status?: "draft" | "published";
 };
 
 export const tripFixture = (slug: string, name: string): EditorTrip => ({
@@ -232,6 +237,7 @@ export const tripFixture = (slug: string, name: string): EditorTrip => ({
   name,
   indexUrl: `${POD}/travel/trips/${slug}/entries.ttl`,
   entriesContainer: `${POD}/travel/trips/${slug}/entries/`,
+  status: "published",
 });
 
 export const JAPAN = tripFixture("2026-japan", "Japan, spring 2026");

@@ -376,10 +376,18 @@ describe("usePhotoPipeline — the worker", () => {
     });
     const call = upload.mock.calls[0][0] as Record<string, unknown>;
     expect(Object.keys(call).sort()).toEqual(
-      ["blurDataUrl", "derivatives", "fetch", "podRoot", "source"].sort(),
+      ["blurDataUrl", "derivatives", "fetch", "podRoot", "source", "webId"].sort(),
     );
     expect(call, "stripping means the derivatives are re-encoded without it").not.toHaveProperty(
       "metadata",
     );
+  });
+
+  it("use-photo-pipeline passes session.info.webId to uploadPhoto", async () => {
+    const { result } = mount({ pipeline: fakePipeline().pipeline });
+    await act(async () => {
+      result.current.attachAll(SECTION, [jpeg("a.jpg")]);
+    });
+    expect(upload.mock.calls[0][0]).toMatchObject({ webId: "u" });
   });
 });

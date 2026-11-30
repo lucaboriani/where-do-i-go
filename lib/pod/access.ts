@@ -4,18 +4,22 @@
  * ./notes.md#accessts-is-the-only-module-that-touches-access-control
  */
 
-// DO NOT DETECT THE MECHANISM AND BRANCH ON IT (decisions §19). The one branch
-// here is on the resource kind, and the container path REFUSES rather than
-// guesses. ./notes.md#document-versus-container-is-the-only-branch-and-never-the-server
+// DETECT THE MECHANISM ONLY ON POSITIVE EVIDENCE, NEVER BY SNIFFING rel="acl" (decisions §40).
+// ./notes.md#detecting-the-mechanism-on-positive-evidence-only
 
 // Every method verifies the RESULT rather than the status code, and NEITHER
 // KIND OF EVIDENCE IS PROOF OF ENFORCEMENT: the only proof is a request from
 // the context that should be denied, which this module cannot make.
 // ./notes.md#two-kinds-of-evidence-and-neither-is-proof-of-enforcement
 import {
+  acp_ess_2 as acp,
   createAclFromFallbackAcl,
   FetchError,
   getAgentResourceAccessAll,
+  getLinkedResourceUrlAll,
+  getTermAll,
+  getThing,
+  getUrlAll,
   getEffectiveAccess,
   getPublicDefaultAccess,
   getPublicResourceAccess,
@@ -35,9 +39,12 @@ import {
   universalAccess,
   type Access,
   type AclDataset,
+  type SolidDataset,
+  type Thing,
+  type WithAccessibleAcr,
   type WithServerResourceInfo,
 } from "@inrupt/solid-client";
-import { LDP } from "@/lib/vocab";
+import { ACP, LDP, PIM, RDF } from "@/lib/vocab";
 import type { PodFetch } from "./rdf";
 import { err, ok, type PodError, type Result } from "./result";
 import { putGuarded, type Precondition } from "./write";
@@ -53,6 +60,15 @@ export type AccessOptions = {
    *  Control in an ACL this module rewrites — never to decide authorisation,
    *  which is the Pod's job and only the Pod's. */
   webId?: string;
+  /** One operation's memo, shared by every call in it. ./notes.md#one-publish-detects-and-walks-once */
+  context?: AccessContext;
+};
+
+/** Filled lazily, so a caller passes `{}`. Never reuse one across operations. */
+export type AccessContext = {
+  mechanism?: "wac" | "acp";
+  ancestors?: Map<string, Result<boolean>>;
+  acrs?: Map<string, SolidDataset | null>;
 };
 
 export type CreateContainerOptions = AccessOptions & {
@@ -165,6 +181,312 @@ function serverPublicAccess(
   return "public" in effective ? effective.public : undefined;
 }
 
+type Mechanism = "wac" | "acp";
+
+/** The parsed WAC-Allow public part, and whether the raw header named `public=`;
+ *  the library reads its absence as public:false. ./notes.md#wac-allow-without-public */
+async function readWacAllow(
+  url: string,
+  fetch: PodFetch,
+): Promise<{ access: ReturnType<typeof serverPublicAccess>; named: boolean }> {
+  let raw = "";
+  const capturing: PodFetch = async (input, init) => {
+    const res = await fetch(input, init);
+    raw = res.headers.get("wac-allow") ?? "";
+    return res;
+  };
+  const info = await getResourceInfo(url, { fetch: capturing });
+  return { access: serverPublicAccess(info), named: /(^|[\s,])public\s*=/i.test(raw) };
+}
+
+/** On WAC a missing `public=` means no public modes; on ACP it means nothing. */
+const serverEvidence = (w: Awaited<ReturnType<typeof readWacAllow>>, mechanism: Mechanism) =>
+  w.named || mechanism === "wac" ? w.access : undefined;
+
+/** Detection says only "unknown"; a plain read names a network or HTTP failure. */
+async function readFailure(url: string, fetch: PodFetch, fallback: PodError): Promise<PodError> {
+  try {
+    await getResourceInfo(url, { fetch });
+    return fallback;
+  } catch (cause) {
+    return toPodError(url, cause);
+  }
+}
+
+/** Once per operation, before any write. Failure is an error, never a default. */
+async function detectOnce(url: string, fetch: PodFetch): Promise<Result<Mechanism>> {
+  const mechanism = await detectMechanism(url, fetch);
+  return mechanism.ok ? mechanism : err(await readFailure(url, fetch, mechanism.error));
+}
+
+/** The operation's mechanism if already detected; otherwise `detect`, remembered. */
+async function mechanismOf(
+  url: string,
+  opts: AccessOptions,
+  detect: typeof detectOnce = detectOnce,
+): Promise<Result<Mechanism>> {
+  const known = opts.context?.mechanism;
+  if (known) return ok(known);
+  const found = await detect(url, opts.fetch);
+  if (found.ok && opts.context) opts.context.mechanism = found.value;
+  return found;
+}
+
+const NEEDS_WEBID = "the owner's webId, to check ACP ancestors";
+
+/** On ACP a document is only as private as its ancestors' member policies.
+ *  ./notes.md#documents-on-acp-are-walked */
+async function walkIfAcp(
+  url: string,
+  opts: AccessOptions,
+  mechanism: Mechanism,
+): Promise<Result<null>> {
+  if (mechanism !== "acp") return ok(null);
+  if (!opts.webId) return err(unverified(url, NEEDS_WEBID, "no webId was given"));
+  return acpAncestorWalk(url, { ...opts, webId: opts.webId });
+}
+
+/**
+ * "acp" only when the access control resource was read; "wac" only when a WAC ACL
+ * was read; anything else is an error, never a guess. Call it on a target that exists.
+ * ./notes.md#detecting-the-mechanism-on-positive-evidence-only
+ */
+export async function detectMechanism(
+  url: string,
+  fetch: PodFetch,
+): Promise<Result<"wac" | "acp">> {
+  try {
+    if (acp.hasAccessibleAcr(await acp.getResourceInfoWithAcr(url, { fetch }))) return ok("acp");
+  } catch {
+    // An unreadable ACR is not evidence of WAC; fall through to the WAC check.
+  }
+  try {
+    const info = await getResourceInfoWithAcl(url, { fetch });
+    if (hasResourceAcl(info) || (hasFallbackAcl(info) && hasAccessibleAcl(info))) return ok("wac");
+  } catch {
+    // Same: no evidence either way.
+  }
+  return err(
+    unverified(
+      url,
+      "a readable WAC ACL or ACP access control resource",
+      "neither could be read, so the access mechanism is unknown",
+    ),
+  );
+}
+
+/* ------------------------------------------------- ACP: owner-only, ancestors */
+
+/** Other ACR documents a policy reference points into, keyed by document URL. */
+export type ResolvedAcrs = ReadonlyMap<string, SolidDataset>;
+type AcrScope = "all" | "members";
+
+const docOf = (iri: string) => iri.split("#")[0];
+const isA = (thing: Thing, type: string) => getUrlAll(thing, RDF.type).includes(type);
+
+/** Named-node objects of `preds`; any other object (a blank node, a literal) is
+ *  reported, since it cannot be looked up. ./notes.md#blank-node-references-fail-closed */
+function refsOf(thing: Thing, preds: string[], label: string, bad: string[]): string[] {
+  const terms = preds.flatMap((p) => getTermAll(thing, p));
+  if (terms.some((t) => t.termType !== "NamedNode")) {
+    bad.push(`${label}: references a blank node or literal, which cannot be evaluated`);
+  }
+  return terms.filter((t) => t.termType === "NamedNode").map((t) => t.value);
+}
+
+/** "" when the policy grants only to the owner; otherwise why not. */
+function policyViolation(
+  policy: string,
+  lookup: (iri: string) => Thing | null,
+  webId: string,
+): string {
+  const p = lookup(policy);
+  if (!p || !isA(p, ACP.Policy)) return `${policy}: referenced but cannot be evaluated`;
+  if (getTermAll(p, ACP.allow).length === 0) return "";
+  // noneOf only narrows a match, so it can never widen access past the owner.
+  const bad: string[] = [];
+  const matchers = refsOf(p, [ACP.allOf, ACP.anyOf], policy, bad);
+  if (bad.length > 0) return bad[0];
+  if (matchers.length === 0) return `${policy}: an allow policy with no allOf/anyOf matcher`;
+  for (const m of matchers) {
+    const matcher = lookup(m);
+    if (!matcher || !isA(matcher, ACP.Matcher))
+      return `${policy}: matcher ${m} cannot be evaluated`;
+    const agents = getTermAll(matcher, ACP.agent).map((t) => t.value);
+    if (agents.length !== 1 || agents[0] !== webId) {
+      return `${policy}: matcher ${m} matches ${agents.join(", ") || "no agent"}, not only the owner`;
+    }
+    if ([ACP.client, ACP.issuer, ACP.vc].some((a) => getTermAll(matcher, a).length > 0)) {
+      return `${policy}: matcher ${m} also matches by client, issuer or VC`;
+    }
+  }
+  return "";
+}
+
+/** Every violation, plus the documents a reference needed but `resolved` lacked.
+ *  ./notes.md#the-acp-owner-only-check-walks-the-acr-itself */
+function evaluateAcr(
+  resource: WithAccessibleAcr,
+  webId: string,
+  resolved: ResolvedAcrs,
+  scope: AcrScope,
+): { violations: string[]; missing: Set<string> } {
+  const acr = resource.internal_acp.acr;
+  const acrUrl = getSourceUrl(acr);
+  const missing = new Set<string>();
+  const lookup = (iri: string): Thing | null => {
+    const doc = docOf(iri);
+    const dataset = doc === docOf(acrUrl) ? acr : resolved.get(doc);
+    if (!dataset) missing.add(doc);
+    return dataset ? getThing(dataset, iri) : null;
+  };
+  const self = getThing(acr, acrUrl);
+  if (!self) return { violations: [`${acrUrl}: the ACR does not describe itself`], missing };
+
+  const members = [ACP.memberAccessControl, ACP.accessMembers];
+  const refs = scope === "members" ? members : [ACP.accessControl, ACP.access, ...members];
+  const violations: string[] = [];
+  const via = new Map<string, string>(); // policy -> the ACR reference that reached it
+  for (const ref of refsOf(self, refs, acrUrl, violations)) {
+    const control = lookup(ref);
+    if (!control) {
+      violations.push(`${ref}: referenced but cannot be evaluated`);
+      continue;
+    }
+    // Always follow apply/access; a Policy-typed or dead-end ref is evaluated as a policy too.
+    const targets = refsOf(control, [ACP.apply, ACP.access], ref, violations);
+    if (isA(control, ACP.Policy) || targets.length === 0) via.set(ref, ref);
+    for (const p of targets) via.set(p, ref);
+  }
+  for (const [policy, ref] of via) {
+    const v = policyViolation(policy, lookup, webId);
+    violations.push(v && ref !== policy ? `${v} (via ${ref})` : v);
+  }
+  return { violations: violations.filter(Boolean), missing };
+}
+
+/**
+ * Pure. A message naming every allow policy that grants anything beyond `webId`,
+ * or that cannot be evaluated (fail closed); `null` when owner-only.
+ */
+export function acpOwnerOnlyViolation(
+  resource: WithAccessibleAcr,
+  webId: string,
+  resolved: ResolvedAcrs = new Map(),
+): string | null {
+  return ownerOnly(resource, webId, resolved, "all");
+}
+
+function ownerOnly(
+  resource: WithAccessibleAcr,
+  webId: string,
+  resolved: ResolvedAcrs,
+  scope: AcrScope,
+): string | null {
+  const { violations } = evaluateAcr(resource, webId, resolved, scope);
+  return violations.length > 0 ? violations.join("; ") : null;
+}
+
+const sameOrigin = (a: string, b: string) => {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+};
+
+/** A document that answered 2xx and parsed as an ACR, or null. */
+async function fetchAcr(doc: string, fetch: PodFetch): Promise<SolidDataset | null> {
+  try {
+    const res = await fetch(doc, { headers: { accept: "text/turtle" } });
+    if (!res.ok) return null;
+    const dataset = await responseToSolidDataset(res);
+    const self = getThing(dataset, doc);
+    return self && isA(self, ACP.AccessControlResource) ? dataset : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fetch the ACR documents an ACR's policies point into. `cache` lives for one
+ *  operation; null marks a document that failed or was refused.
+ *  ./notes.md#cross-document-policy-references-are-resolved-not-refused */
+async function resolveAcrReferences(
+  resource: WithAccessibleAcr,
+  opts: { fetch: PodFetch; webId: string },
+  scope: AcrScope,
+  cache: Map<string, SolidDataset | null> = new Map(),
+): Promise<ResolvedAcrs> {
+  const acrUrl = getSourceUrl(resource.internal_acp.acr);
+  for (;;) {
+    const resolved = new Map([...cache].filter((e): e is [string, SolidDataset] => e[1] !== null));
+    const { missing } = evaluateAcr(resource, opts.webId, resolved, scope);
+    const todo = [...missing].filter((doc) => !cache.has(doc));
+    if (todo.length === 0) return resolved;
+    for (const doc of todo) {
+      cache.set(doc, sameOrigin(doc, acrUrl) ? await fetchAcr(doc, opts.fetch) : null);
+    }
+  }
+}
+
+// URL.parse / URL.canParse need Safari 17+; this module runs in the browser.
+const toUrl = (url: string): URL | null => {
+  try {
+    return new URL(url);
+  } catch {
+    return null;
+  }
+};
+
+const parentOf = (url: string): string | null => {
+  const u = toUrl(url);
+  if (!u || u.pathname === "/") return null;
+  return new URL(u.pathname.endsWith("/") ? ".." : ".", u).href;
+};
+
+/** One ancestor: its member policies owner-only. `true` when it is the storage root. */
+async function checkAncestor(
+  url: string,
+  opts: { fetch: PodFetch; webId: string },
+  cache: Map<string, SolidDataset | null>,
+): Promise<Result<boolean>> {
+  const expected = "owner-only member policies on every ancestor up to the storage root";
+  let info: Awaited<ReturnType<typeof acp.getResourceInfoWithAcr>>;
+  try {
+    info = await acp.getResourceInfoWithAcr(url, { fetch: opts.fetch });
+  } catch (cause) {
+    return err(unverified(url, expected, `the ancestor could not be read: ${String(cause)}`));
+  }
+  if (!acp.hasAccessibleAcr(info)) {
+    return err(unverified(url, expected, "no readable access control resource"));
+  }
+  const resolved = await resolveAcrReferences(info, opts, "members", cache);
+  const violation = ownerOnly(info, opts.webId, resolved, "members");
+  if (violation) return err(unverified(url, expected, violation));
+  return ok(getLinkedResourceUrlAll(info).type?.includes(PIM.Storage) ?? false);
+}
+
+/**
+ * A resource is only as private as every ancestor's member policies, since ACP
+ * inheritance is recursive. Parent upward, stopping after the pim:Storage root.
+ * ./notes.md#the-ancestor-walk-ends-at-pimstorage-or-fails
+ */
+export async function acpAncestorWalk(
+  url: string,
+  opts: { fetch: PodFetch; webId: string; context?: AccessContext },
+): Promise<Result<null>> {
+  if (!toUrl(url)) return err(unverified(url, "an absolute URL", "not a URL"));
+  const cache = opts.context ? (opts.context.acrs ??= new Map()) : new Map();
+  const memo = opts.context ? (opts.context.ancestors ??= new Map()) : new Map();
+  for (let current = parentOf(url); current; current = parentOf(current)) {
+    const checked = memo.get(current) ?? (await checkAncestor(current, opts, cache));
+    memo.set(current, checked);
+    if (!checked.ok) return err(checked.error);
+    if (checked.value) return ok(null);
+  }
+  return err(unverified(url, "a pim:Storage root among the ancestors", "none up to the origin"));
+}
+
 /* ------------------------------------------------------- containers, created */
 
 /**
@@ -219,6 +541,36 @@ export async function createContainer(
   if (!created.ok) return err(about(url, created.error));
   return setContainerAccess(url, opts, opts.publicChildren ?? true);
 }
+
+/** ACP: no ACR write, only the owner-only check; the WAC public-children shape
+ *  is not expressible here. ./notes.md#acp-containers-stay-owner-only */
+async function acpContainerAccess(url: string, opts: AccessOptions): Promise<Result<AccessState>> {
+  const expected = "an owner-only access control resource (and the owner's webId to check it)";
+  const { fetch, webId } = opts;
+  if (!webId) return err(unverified(url, expected, "no webId was given, so ACP cannot be checked"));
+  let info: Awaited<ReturnType<typeof acp.getResourceInfoWithAcr>>;
+  try {
+    info = await acp.getResourceInfoWithAcr(url, { fetch });
+  } catch (cause) {
+    return err(toPodError(url, cause));
+  }
+  if (!acp.hasAccessibleAcr(info)) {
+    return err(unverified(url, expected, "no readable access control resource"));
+  }
+  const resolved = await resolveAcrReferences(info, { fetch, webId }, "all");
+  const violation = ownerOnly(info, webId, resolved, "all");
+  if (violation) return err(unverified(url, expected, violation));
+  return ok({ url, ...ACP_CONTAINER_STATE });
+}
+
+const ACP_CONTAINER_STATE = {
+  read: false,
+  append: false,
+  write: false,
+  inherits: false,
+  inheritsVerifiedBy: "notApplicable",
+  verifiedBy: "rules",
+} as const;
 
 /* ------------------------------------------------ containers, access control */
 
@@ -301,7 +653,7 @@ export async function resolveContainerAcl(
     // Positive evidence #2: no ACL of its own, but an ancestor's WAC ACL was
     // fetched and parsed. hasAccessibleAcl appears here ONLY as the type guard
     // the library requires for aclUrl to be a string — never as evidence.
-    // ./notes.md#document-versus-container-is-the-only-branch-and-never-the-server
+    // ./notes.md#resource-kind-and-mechanism-are-the-two-branches
     acl = createAclFromFallbackAcl(withAcl);
     aclUrl = getSourceUrl(acl);
     precondition = { create: true };
@@ -404,9 +756,13 @@ async function setContainerAccess(
   publicInherit: boolean,
 ): Promise<Result<AccessState>> {
   const { fetch } = opts;
-
+  // Detect only once WAC refuses, so a WAC run sends exactly today's requests.
   const resolved = await resolveContainerAcl(fetch, url);
-  if (!resolved.ok) return err(resolved.error);
+  if (!resolved.ok) {
+    const mechanism = await mechanismOf(url, opts, detectMechanism);
+    if (mechanism.ok && mechanism.value === "acp") return acpContainerAccess(url, opts);
+    return err(resolved.error);
+  }
   const { aclUrl, precondition } = resolved.value;
 
   const ruled = applyContainerRules(url, resolved.value.acl, opts.webId, publicInherit);
@@ -578,18 +934,33 @@ export async function applyDocumentPublicRead(
  *  dy:status flip — two operations, one transaction (§10). */
 async function setDocumentPublicRead(
   url: string,
-  fetch: PodFetch,
+  opts: AccessOptions,
   read: boolean,
+  known?: Mechanism,
 ): Promise<Result<AccessState>> {
+  const { fetch } = opts;
+  // No webId: detect first, so ACP (or a failed detection) is refused before any write.
+  let before = known;
+  if (!opts.webId && !before) {
+    const found = await mechanismOf(url, opts);
+    if (!found.ok) return err(found.error);
+    before = found.value;
+  }
+  if (!opts.webId && before === "acp")
+    return err(unverified(url, NEEDS_WEBID, "no webId was given"));
   const applied = await applyDocumentPublicRead(url, fetch, read);
   if (!applied.ok) return err(applied.error);
+  // After the apply half, which decides a refusal first; detected once either way.
+  const detected = before ? ok(before) : await mechanismOf(url, opts);
+  if (!detected.ok) return err(detected.error);
+  const mechanism = detected.value;
 
   // Cross-check against the server's own evaluation where it offers one, since
   // the above is still only the rules we just wrote, read back. `uncached` for
   // the same reason as the container verify: a read-back after our own write.
   let server: ReturnType<typeof serverPublicAccess>;
   try {
-    server = serverPublicAccess(await getResourceInfo(url, { fetch: uncached(fetch) }));
+    server = serverEvidence(await readWacAllow(url, uncached(fetch)), mechanism);
   } catch (cause) {
     return err(toPodError(url, cause));
   }
@@ -602,6 +973,8 @@ async function setDocumentPublicRead(
       ),
     );
   }
+  const walked = await walkIfAcp(url, opts, mechanism);
+  if (!walked.ok) return err(walked.error);
 
   return ok({
     url,
@@ -624,7 +997,7 @@ async function setDocumentPublicRead(
 export function makePublic(url: string, opts: AccessOptions): Promise<Result<AccessState>> {
   return isContainerUrl(url)
     ? setContainerAccess(url, opts, true)
-    : setDocumentPublicRead(url, opts.fetch, true);
+    : setDocumentPublicRead(url, opts, true);
 }
 
 /** Take a resource out of public reach. The owner keeps it; this is the ACL
@@ -632,7 +1005,7 @@ export function makePublic(url: string, opts: AccessOptions): Promise<Result<Acc
 export function makePrivate(url: string, opts: AccessOptions): Promise<Result<AccessState>> {
   return isContainerUrl(url)
     ? setContainerAccess(url, opts, false)
-    : setDocumentPublicRead(url, opts.fetch, false);
+    : setDocumentPublicRead(url, opts, false);
 }
 
 /**
@@ -642,12 +1015,19 @@ export function makePrivate(url: string, opts: AccessOptions): Promise<Result<Ac
  * ./notes.md#getaccess-prefers-the-servers-evaluation-and-errors-rather-than-saying-false
  */
 export async function getAccess(url: string, opts: AccessOptions): Promise<Result<PublicAccess>> {
-  let server: ReturnType<typeof serverPublicAccess>;
+  let wacAllow: Awaited<ReturnType<typeof readWacAllow>>;
   try {
-    server = serverPublicAccess(await getResourceInfo(url, { fetch: opts.fetch }));
+    wacAllow = await readWacAllow(url, opts.fetch);
   } catch (cause) {
     return err(toPodError(url, cause));
   }
+  let mechanism: Mechanism | null = null;
+  if (!wacAllow.named) {
+    const detected = await mechanismOf(url, opts);
+    if (!detected.ok) return err(detected.error);
+    mechanism = detected.value;
+  }
+  const server = mechanism ? serverEvidence(wacAllow, mechanism) : wacAllow.access;
   if (server) {
     return ok({
       url,
@@ -675,6 +1055,9 @@ export async function getAccess(url: string, opts: AccessOptions): Promise<Resul
       ),
     );
   }
+  // ACP: an ancestor's member policy can grant what this ACR does not show.
+  const walked = mechanism ? await walkIfAcp(url, opts, mechanism) : ok(null);
+  if (!walked.ok) return err(walked.error);
   return ok({
     url,
     read: rules.read,
@@ -682,6 +1065,23 @@ export async function getAccess(url: string, opts: AccessOptions): Promise<Resul
     write: rules.write,
     verifiedBy: "rules",
   });
+}
+
+export type InheritedPublicRead =
+  { url: string; governedBy: "container" } | (AccessState & { governedBy: "own" });
+
+/** A document's public read where it has its own policy. On WAC its container's
+ *  default governs it, so nothing is written. ./notes.md#setinheritedpublicread */
+export async function setInheritedPublicRead(
+  url: string,
+  read: boolean,
+  opts: { fetch: PodFetch; webId: string; context?: AccessContext },
+): Promise<Result<InheritedPublicRead>> {
+  const mechanism = await mechanismOf(url, opts);
+  if (!mechanism.ok) return err(mechanism.error);
+  if (mechanism.value === "wac") return ok({ url, governedBy: "container" });
+  const set = await setDocumentPublicRead(url, opts, read, "acp");
+  return set.ok ? ok({ ...set.value, governedBy: "own" }) : err(set.error);
 }
 
 /**
@@ -714,6 +1114,11 @@ export async function initialiseContainers(opts: {
     if (!access.ok) return err(access.error);
     containers.push(access.value);
   }
-
+  // Only the ACP path yields a container with notApplicable; its ancestors cover all four.
+  const last = containers[containers.length - 1];
+  if (last.inheritsVerifiedBy === "notApplicable") {
+    const walked = await acpAncestorWalk(last.url, opts);
+    if (!walked.ok) return err(walked.error);
+  }
   return ok({ podRoot: root, containers });
 }

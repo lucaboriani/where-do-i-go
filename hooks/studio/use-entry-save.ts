@@ -378,6 +378,7 @@ export function useEntrySave({
         indexUrl: trip.indexUrl,
         tripIri: trip.iri,
         tripSlug: trip.slug,
+        tripStatus: trip.status,
         webId: session.info.webId,
         // Step 4 posts to this app's own route, unauthenticated by design.
         revalidate: revalidatePublicSite,

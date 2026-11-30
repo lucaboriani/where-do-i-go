@@ -63,11 +63,20 @@ import type { Status, Trip } from "@/lib/pod/schema";
 
 /* -------------------------------------------------- mock: lib/pod/access.ts */
 
-const { sequence, containerCalls, accessCalls, accessOutcome } = vi.hoisted(() => ({
+const { sequence, containerCalls, accessCalls, inheritedCalls, accessOutcome } = vi.hoisted(() => ({
   sequence: [] as string[],
   containerCalls: [] as { url: string; publicChildren?: boolean }[],
   accessCalls: [] as { op: string; url: string }[],
-  accessOutcome: { containerFailure: null as { kind: string } | null },
+  inheritedCalls: [] as { url: string; read: boolean; webId?: string }[],
+  accessOutcome: {
+    containerFailure: null as { kind: string } | null,
+    /** Simulates ACP: a container grant reports `inherits: false`. */
+    acp: false,
+    /** URLs whose setInheritedPublicRead fails. */
+    inheritedFailUrls: [] as string[],
+    /** URLs whose makePublic/makePrivate fails. */
+    accessFailUrls: [] as string[],
+  },
 }));
 
 vi.mock("@/lib/pod/access", () => {
@@ -89,6 +98,15 @@ vi.mock("@/lib/pod/access", () => {
     inheritsVerifiedBy: "notApplicable",
     verifiedBy: "rules",
   });
+  // Containers report what access.ts would: inherited on WAC, not on ACP.
+  const failed = (url: string) =>
+    accessOutcome.accessFailUrls.includes(url)
+      ? { ok: false as const, error: { kind: "http" as const, url, status: 500 } }
+      : null;
+  const stateFor = (url: string, read: boolean): AccessState =>
+    url.endsWith("/")
+      ? { ...docState(url, read), inherits: read && !accessOutcome.acp }
+      : docState(url, read);
 
   return {
     createContainer: async (url: string, opts: { publicChildren?: boolean }) => {
@@ -102,12 +120,24 @@ vi.mock("@/lib/pod/access", () => {
     makePublic: async (url: string) => {
       sequence.push(`makePublic ${url}`);
       accessCalls.push({ op: "makePublic", url });
-      return { ok: true as const, value: docState(url, true) };
+      return failed(url) ?? { ok: true as const, value: stateFor(url, true) };
+    },
+    setInheritedPublicRead: async (
+      url: string,
+      read: boolean,
+      opts: { webId?: string },
+    ) => {
+      sequence.push(`inherited ${read} ${url}`);
+      inheritedCalls.push({ url, read, webId: opts?.webId });
+      if (accessOutcome.inheritedFailUrls.includes(url)) {
+        return { ok: false as const, error: { kind: "http" as const, url, status: 500 } };
+      }
+      return { ok: true as const, value: { url, governedBy: "container" as const } };
     },
     makePrivate: async (url: string) => {
       sequence.push(`makePrivate ${url}`);
       accessCalls.push({ op: "makePrivate", url });
-      return { ok: true as const, value: docState(url, false) };
+      return failed(url) ?? { ok: true as const, value: stateFor(url, false) };
     },
   };
 });
@@ -116,7 +146,11 @@ afterEach(() => {
   sequence.length = 0;
   containerCalls.length = 0;
   accessCalls.length = 0;
+  inheritedCalls.length = 0;
   accessOutcome.containerFailure = null;
+  accessOutcome.acp = false;
+  accessOutcome.inheritedFailUrls = [];
+  accessOutcome.accessFailUrls = [];
 });
 
 /* ------------------------------------------------------------------ fixture */
@@ -298,6 +332,8 @@ type SaveTripOptions = {
   /** Absent means create; present means update, from the read that produced
    *  the edited state — never a blind PUT (§10). */
   etag?: string;
+  /** Required with `etag`: what the Pod holds now, to detect a status change. */
+  storedStatus?: Status;
   webId?: string;
   now?: () => string;
   revalidate?: (tags: string[]) => void | Promise<void>;
@@ -431,20 +467,26 @@ describe("saveTrip — create, ACL-at-creation", () => {
     if (index.ok) expect(index.value.entries).toEqual([]);
   });
 
-  it("creates a published trip with a public-read container", async () => {
+  it("saveTrip refuses a published create, with no request", async () => {
     const saveTrip = await loadSave();
-    podFake();
+    const pod = podFake();
+    const calls: string[] = [];
 
     const report = await saveTrip({
-      fetch: recordingFetch([]),
+      fetch: recordingFetch(calls),
       trip: baseTrip("published"),
       podRoot: POD_ROOT,
       webId: WEBID,
       now: () => NOW,
     });
 
-    expect(report.failed).toBeUndefined();
-    expect(containerCalls.find((c) => c.url === TRIP_CONTAINER)?.publicChildren).toBe(true);
+    expect(report.failed?.step).toBe("trip");
+    expect(report.failed?.error.kind).toBe("shape");
+    expect(report.completed).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(pod.requests).toEqual([]);
+    expect(containerCalls).toEqual([]);
+    expect(accessCalls).toEqual([]);
   });
 
   it("sets the container's ACL BEFORE PUTting trip.ttl — ACL-at-creation, not after", async () => {
@@ -453,7 +495,7 @@ describe("saveTrip — create, ACL-at-creation", () => {
 
     await saveTrip({
       fetch: recordingFetch([]),
-      trip: baseTrip("published"),
+      trip: baseTrip("draft"),
       podRoot: POD_ROOT,
       webId: WEBID,
       now: () => NOW,
@@ -471,7 +513,7 @@ describe("saveTrip — create, ACL-at-creation", () => {
 
     const report = await saveTrip({
       fetch: recordingFetch([]),
-      trip: baseTrip("published"), // no etag: this is a create
+      trip: baseTrip("draft"), // no etag: this is a create
       podRoot: POD_ROOT,
       webId: WEBID,
       now: () => NOW,
@@ -494,9 +536,9 @@ describe("saveTrip — create, ACL-at-creation", () => {
 
   it("a create colliding with an existing trip of the OTHER status never touches the container ACL", async () => {
     const saveTrip = await loadSave();
-    // The slug already belongs to a trip — an existing DRAFT, say — so a
-    // colliding "published" create must not flip its container to public-read
-    // on the way to discovering the collision. Scripted exactly like a real
+    // The slug already belongs to a trip — an existing PUBLISHED one, say — so a
+    // colliding create must not rewrite its container ACL on the way to
+    // discovering the collision. (Creates are always drafts now.) Scripted exactly like a real
     // Pod's own If-None-Match: * 412 on the trip.ttl PUT (failTripPut), which
     // stays the authoritative signal; existingTrip only removes the ACL call
     // that used to run unconditionally before it (fix round 1).
@@ -504,7 +546,7 @@ describe("saveTrip — create, ACL-at-creation", () => {
 
     const report = await saveTrip({
       fetch: recordingFetch([]),
-      trip: baseTrip("published"), // no etag: this is a create
+      trip: baseTrip("draft"), // no etag: this is a create
       podRoot: POD_ROOT,
       webId: WEBID,
       now: () => NOW,
@@ -523,6 +565,28 @@ describe("saveTrip — create, ACL-at-creation", () => {
 });
 
 describe("saveTrip — update, never a blind PUT", () => {
+  it("saveTrip refuses an update whose status differs from storedStatus, with no request", async () => {
+    const saveTrip = await loadSave();
+    const pod = podFake();
+    const calls: string[] = [];
+
+    const report = await saveTrip({
+      fetch: recordingFetch(calls),
+      trip: baseTrip("published"),
+      storedStatus: "draft",
+      podRoot: POD_ROOT,
+      etag: '"trip-v0"',
+      webId: WEBID,
+      now: () => NOW,
+    });
+
+    expect(report.failed?.step).toBe("trip");
+    expect(report.failed?.error.kind).toBe("shape");
+    expect(calls).toEqual([]);
+    expect(pod.requests).toEqual([]);
+    expect(accessCalls).toEqual([]);
+  });
+
   it("a stale etag is reported as a 412 with recovery: refetch, and writes nothing else", async () => {
     const saveTrip = await loadSave();
     const pod = podFake({ failTripPut: 412 });
@@ -530,6 +594,7 @@ describe("saveTrip — update, never a blind PUT", () => {
     const report = await saveTrip({
       fetch: recordingFetch([]),
       trip: baseTrip("published"),
+      storedStatus: "published",
       podRoot: POD_ROOT,
       etag: '"stale"',
       webId: WEBID,
@@ -554,6 +619,7 @@ describe("saveTrip — update, never a blind PUT", () => {
     await saveTrip({
       fetch: recordingFetch([]),
       trip: baseTrip("published"),
+      storedStatus: "published",
       podRoot: POD_ROOT,
       etag: '"trip-v0"',
       webId: WEBID,
@@ -665,7 +731,7 @@ describe("unpublishTrip — status, container ACL, and the diary row, THE CRITIC
     });
 
     expect(report.failed).toBeUndefined();
-    expect(report.completed).toEqual(["trip", "acl", "diary"]);
+    expect(report.completed).toEqual(["acl", "trip", "diary"]);
 
     /* 1. the status flip. */
     const tripPut = pod.of("PUT", TRIP_URL)[0];
@@ -783,6 +849,66 @@ describe("unpublishTrip — also reconciles each indexed entry's own ACL (§20)"
   });
 });
 
+/* ============ Review item 1: unpublish revokes BEFORE trip.ttl says draft */
+
+describe("unpublishTrip — every revoke lands before trip.ttl is written", () => {
+  const unpublishWith = async () => {
+    const unpublishTrip = await loadUnpublish();
+    const pod = podFake({
+      diaryTrips: [`${TRIP_URL}#it`, OTHER_TRIP_IRI],
+      entries: [
+        { entryResource: `${ENTRY_ONE_URL}#it`, slug: "2026-03-29-arrival" },
+        { entryResource: `${ENTRY_TWO_URL}#it`, slug: "2026-03-31-nara" },
+      ],
+    });
+    const report = await unpublishTrip({
+      fetch: recordingFetch([]),
+      trip: baseTrip("published"),
+      podRoot: POD_ROOT,
+      etag: '"trip-v4"',
+      webId: WEBID,
+      now: () => NOW,
+    });
+    return { report, pod };
+  };
+
+  it("on success, the container, entry and document revokes all precede PUT trip.ttl", async () => {
+    const { report } = await unpublishWith();
+    expect(report.failed).toBeUndefined();
+
+    const putAt = sequence.indexOf(`PUT ${TRIP_URL}`);
+    const revokes = [
+      `makePrivate ${TRIP_CONTAINER}`,
+      `makePrivate ${ENTRY_ONE_URL}`,
+      `makePrivate ${ENTRY_TWO_URL}`,
+      `inherited false ${TRIP_URL}`,
+      `inherited false ${TRIP_INDEX_URL}`,
+    ];
+    expect(putAt).toBeGreaterThanOrEqual(0);
+    for (const revoke of revokes) {
+      expect(sequence, revoke).toContain(revoke);
+      expect(sequence.indexOf(revoke), `${revoke} before PUT trip.ttl`).toBeLessThan(putAt);
+    }
+  });
+
+  it.each([
+    ["the container", TRIP_CONTAINER, "access"],
+    ["an entry", ENTRY_TWO_URL, "access"],
+    ["entries.ttl", TRIP_INDEX_URL, "inherited"],
+  ])("a failed revoke on %s stops at acl and leaves trip.ttl published (no PUT)", async (_n, url, kind) => {
+    if (kind === "access") accessOutcome.accessFailUrls = [url];
+    else accessOutcome.inheritedFailUrls = [url];
+    const { report, pod } = await unpublishWith();
+
+    // The injected failure is the one reported, so the case is not vacuous.
+    expect(report.failed?.step).toBe("acl");
+    expect(report.failed?.error).toMatchObject({ kind: "http", url, status: 500 });
+    expect(pod.of("PUT", TRIP_URL), "trip.ttl must still say published").toEqual([]);
+    expect(report.completed).not.toContain("trip");
+    expect(pod.of("PUT", DIARY_URL)).toEqual([]);
+  });
+});
+
 describe("publishTrip — also restores each indexed entry's own ACL (§20)", () => {
   it("calls makePublic for the entry entries.ttl already lists, restoring it", async () => {
     const publishTrip = await loadPublish();
@@ -807,6 +933,86 @@ describe("publishTrip — also restores each indexed entry's own ACL (§20)", ()
         { op: "makePublic", url: ENTRY_ONE_URL },
       ]),
     );
+  });
+});
+
+/* ====================== Task 6: grant what WAC inherits, on ACP the own way */
+
+describe("publishStatus — per-document grants on trip.ttl and entries.ttl, in step acl", () => {
+  const run = async (publish: boolean, over: Partial<PublishTripOptions> = {}) => {
+    const fn = publish ? await loadPublish() : await loadUnpublish();
+    const pod = podFake({ diaryTrips: publish ? [OTHER_TRIP_IRI] : [`${TRIP_URL}#it`, OTHER_TRIP_IRI] });
+    const report = await fn({
+      fetch: recordingFetch([]),
+      trip: baseTrip(publish ? "draft" : "published"),
+      podRoot: POD_ROOT,
+      etag: '"trip-v3"',
+      webId: WEBID,
+      now: () => NOW,
+      ...over,
+    });
+    return { report, pod };
+  };
+  const grants = (read: boolean) => [
+    { url: TRIP_URL, read, webId: WEBID },
+    { url: TRIP_INDEX_URL, read, webId: WEBID },
+  ];
+
+  it("publishTrip grants trip.ttl and entries.ttl read:true in \"acl\"", async () => {
+    const { report } = await run(true);
+    expect(report.failed).toBeUndefined();
+    expect(report.completed).toContain("acl");
+    expect(inheritedCalls).toEqual(expect.arrayContaining(grants(true)));
+    expect(inheritedCalls).toHaveLength(2);
+  });
+
+  it("unpublishTrip revokes trip.ttl and entries.ttl with read:false", async () => {
+    const { report } = await run(false);
+    expect(report.failed).toBeUndefined();
+    expect(inheritedCalls).toEqual(expect.arrayContaining(grants(false)));
+    expect(inheritedCalls).toHaveLength(2);
+  });
+
+  it.each([TRIP_URL, TRIP_INDEX_URL])(
+    "a failed grant on %s stops at \"acl\": no diary write, \"acl\" not completed",
+    async (failing) => {
+      accessOutcome.inheritedFailUrls = [failing];
+      const { report, pod } = await run(true);
+      expect(report.failed?.step).toBe("acl");
+      expect(report.failed?.error).toMatchObject({ kind: "http", url: failing, status: 500 });
+      expect(report.completed).not.toContain("acl");
+      expect(report.completed).not.toContain("diary");
+      expect(pod.of("PUT", DIARY_URL)).toEqual([]);
+    },
+  );
+
+  it("publishTrip without a webId fails at trip or acl with a PodError, and writes no access", async () => {
+    // ACP needs the owner's WebID to write a policy; a late failure is the bug.
+    const { report } = await run(true, { webId: undefined });
+    expect(report.failed).toBeDefined();
+    expect(["trip", "acl"]).toContain(report.failed?.step);
+    expect(report.failed?.error.kind).toBeTypeOf("string");
+    expect(report.completed).not.toContain("diary");
+    expect(accessCalls).toEqual([]);
+    expect(inheritedCalls).toEqual([]);
+  });
+});
+
+describe("reconcile — reports inherits as access.ts returned it", () => {
+  it("reports inherits:false for a container access.ts says does not inherit (ACP)", async () => {
+    accessOutcome.acp = true;
+    const reconcile = await loadReconcile();
+
+    const r = await reconcile({
+      fetch: recordingFetch([]),
+      resource: TRIP_CONTAINER,
+      status: "published",
+      webId: WEBID,
+    });
+
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.inherits).toBe(false);
   });
 });
 
@@ -929,7 +1135,7 @@ describe("publishTrip/unpublishTrip — the revalidate hook, wired (Task 2.3)", 
 
     expect(report.failed).toBeUndefined();
     expect(tags).toEqual([[TAGS.diary]]);
-    expect(report.completed).toEqual(["trip", "acl", "diary", "revalidate"]);
+    expect(report.completed).toEqual(["acl", "trip", "diary", "revalidate"]);
   });
 
   it("D1 fix: a THROWING revalidate hook on publishTrip is surfaced, not swallowed", async () => {
@@ -983,6 +1189,7 @@ describe("saveTrip — the revalidate hook on the edit (update) path (Task 2.3)"
     const report = await saveTrip({
       fetch: recordingFetch([]),
       trip: baseTrip("published"),
+      storedStatus: "published",
       podRoot: POD_ROOT,
       etag: '"trip-v0"',
       webId: WEBID,

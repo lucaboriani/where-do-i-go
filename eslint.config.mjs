@@ -109,6 +109,19 @@ const MAPLIBRE_PATTERN = {
     "Import maplibre-gl lazily, not by a deep path: `await import(\"maplibre-gl\")`. Only the stylesheet subpath may be imported statically.",
 };
 
+/** The same primitives by subpath, which `importNames` on the root never sees. */
+const ACL_SUBPATHS = {
+  group: [
+    "@inrupt/solid-client/acl/**",
+    "@inrupt/solid-client/acp/**",
+    "@inrupt/solid-client/access/**",
+    "@inrupt/solid-client/universal",
+    "@inrupt/solid-client/universal/**",
+  ],
+  message:
+    "Access control goes through lib/pod/access.ts only — and that holds for @inrupt/solid-client's acl/acp/access/universal subpaths too (decisions.md §40).",
+};
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -128,9 +141,10 @@ const eslintConfig = defineConfig([
               name: "@inrupt/solid-client",
               importNames: ACL_PRIMITIVES,
               message:
-                "Access control goes through lib/pod/access.ts only — the four-method interface in docs/data-model.md §5. Mechanisms differ per server (WAC vs ACP) and are not reliably detectable; see decisions.md §19.",
+                "Access control goes through lib/pod/access.ts only — the four-method interface in docs/data-model.md §5. Mechanisms differ per server (WAC vs ACP) and are detected inside access.ts on positive evidence only; see decisions.md §40.",
             },
           ],
+          patterns: [ACL_SUBPATHS],
         },
       ],
     },
@@ -190,6 +204,7 @@ const eslintConfig = defineConfig([
             MAPLIBRE_PATH,
           ],
           patterns: [
+            ACL_SUBPATHS,
             {
               // components/studio/** HAS NO PARENTHESES, so the two (studio)
               // globs missed it and the media subsystem sat one import from a
@@ -316,7 +331,7 @@ const eslintConfig = defineConfig([
               name: "@inrupt/solid-client",
               importNames: ACL_PRIMITIVES,
               message:
-                "Access control goes through lib/pod/access.ts only — the four-method interface in docs/data-model.md §5. Mechanisms differ per server (WAC vs ACP) and are not reliably detectable; see decisions.md §19.",
+                "Access control goes through lib/pod/access.ts only — the four-method interface in docs/data-model.md §5. Mechanisms differ per server (WAC vs ACP) and are detected inside access.ts on positive evidence only; see decisions.md §40.",
             },
             MAPLIBRE_PATH,
           ],

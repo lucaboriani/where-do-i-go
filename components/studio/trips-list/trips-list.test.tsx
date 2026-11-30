@@ -50,6 +50,10 @@ vi.mock("@/lib/pod/access", () => {
   return {
     makePublic: record("makePublic", true),
     makePrivate: record("makePrivate", false),
+    setInheritedPublicRead: async (url: string) => ({
+      ok: true as const,
+      value: { url, governedBy: "container" as const },
+    }),
     getAccess: async (url: string) => state(url, true),
     createContainer: async (url: string) => state(url, true),
     initialiseContainers: async (opts: { podRoot: string }) => ({

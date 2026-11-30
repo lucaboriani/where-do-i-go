@@ -34,23 +34,34 @@ behaviour does not change. Fixing it means distinguishing the two cases before
 choosing a precondition — a HEAD of the control document, or catching the 412
 and re-reading — and either is a behaviour change with its own test.
 
-## Why the container path is not a mechanism branch
+## Detecting the mechanism on positive evidence only
 
-Recorded here because the split of `setContainerAccess` into three steps invites
-the question a fourth time. Decision 19 is settled: **access control goes
-through one interface and never branches on mechanism.** The steps divide the
-write sequence — which ACL to edit and under which precondition, what the rules
-are, and the PUT — and the only branch in the module is on the resource kind,
-document versus container, which is a property of LDP rather than of a server.
+Decision 19 ("never branch on mechanism") was reversed for the container path by
+`docs/decisions.md` §40, and `access.ts` now branches on WAC versus ACP in its write
+paths (`#resource-kind-and-mechanism-are-the-two-branches`). No other module learns the
+mechanism. What survives from §19 is the rule about **evidence**: `detectMechanism`
+answers `"acp"` or `"wac"` only on positive evidence and otherwise returns
+`accessUnverified`; a failed detection is an error, never a fallback to WAC.
 
-The trap that makes it a decision rather than a preference: ESS advertises
-`Link: <https://authorization.inrupt.com/{id}>; rel="acl"`, a separate
-authorization host and not a sibling `.acl`, and that resource carries both
-`acp#` and `auth/acl#` vocabulary because ACP reuses `acl:` mode IRIs. Sniffing
-the link relation reports "WAC" for an ACP server. `hasAccessibleAcl` is that
-sniff — it is `typeof aclUrl === "string"` — which is why it appears in
-`resolveContainerAcl` only as the type guard the library needs for `aclUrl` to
-be a string, and never as evidence on its own.
+- `"acp"`: `getResourceInfoWithAcr` read the ACR (`hasAccessibleAcr`).
+- `"wac"`: `hasResourceAcl`, or `hasFallbackAcl && hasAccessibleAcl`, as
+  `resolveContainerAcl` decides.
+- Neither, or a throw: an error, never a default. An ACR that answers 403/500
+  or fails the network is not a WAC server.
+
+The trap: ESS advertises `Link: <https://authorization.inrupt.com/{id}>;
+rel="acl"`, a separate host that carries both `acp#` and `auth/acl#`
+vocabulary. Sniffing the link relation reports WAC for an ACP server;
+`hasAccessibleAcl` is that sniff (`typeof aclUrl === "string"`), so it is only
+the type guard in `resolveContainerAcl`, never evidence. For the same reason
+`isAcpControlled` is not used: it swallows ACR read failures into `false`.
+
+The fall-through is pinned by "the ACR HEAD/GET fails once": the WAC check then
+reads a good ACR as an ACL, and only solid-client rejecting that (`AclIsAcrError`,
+from the ACR's `rel="type"` `acp#AccessControlResource` link) keeps it from
+saying `"wac"`. Control, recorded: stripping that link from the retried GET
+response turned the GET case red (returned `"wac"`); the HEAD case stayed green.
+A solid-client upgrade must keep both green.
 
 ## A 2xx write proves the write, not the access rule
 
@@ -772,35 +783,30 @@ server allows it, or draft slugs leak via `ldp:contains` even though draft
 content is protected, and verify the resulting access rather than assuming the
 writes took effect.
 
-## Document versus container is the only branch, and never the server
+## Resource kind and mechanism are the two branches
 
-There is one branch in this file and it is on the **resource kind**. A document
-and a container need different things said about them — §5: "Containers carry
-the default; individual draft resources override it" — and that is a property of
-LDP, true on WAC and ACP alike.
+Two branches, both inside `access.ts` (`docs/decisions.md` §40):
 
-- **Documents go through `universalAccess`.** Phase 0 granted public read
-  through it on both CSS and ESS with identical calling code
-  (`docs/decisions.md` §19), so it is the mechanism-agnostic path and is used
-  wherever it can express what we mean.
-- **Containers need `acl:default` *without* `acl:accessTo`.** `universalAccess`
-  cannot express that: `setPublicAccess` documents that "if the Resource is a
-  Container, the configured Access will not apply to contained Resources", so on
-  its own it produces a diary whose pages are all 401 — while returning 2xx. The
-  split shape is the fix `docs/decisions.md` §20 records as **verified on WAC**
-  and explicitly **unverified on ACP** ("ACP has no accessTo/default split of
-  this shape").
+- **Resource kind** (trailing slash): §5's "containers carry the default; individual
+  draft resources override it" is LDP, true on any server.
+- **Mechanism** (`#detecting-the-mechanism-on-positive-evidence-only`): WAC and ACP
+  need different container shapes.
 
-**The container path refuses rather than guesses.** Writing that shape means
-writing a WAC ACL document, so it runs only on positive evidence that the target
-*is* a WAC ACL: `hasResourceAcl` or `hasFallbackAcl`, both of which mean the
-library fetched an ACL document and parsed `acl:` rules out of it.
-`hasAccessibleAcl` is not that evidence and is never used as it — see
-`#why-the-container-path-is-not-a-mechanism-branch` above. On ESS the library
-raises `AclIsAcrError` internally, reports neither a resource nor a fallback
-ACL, and this module returns `accessUnverified`. That is a refusal, not a
-mechanism branch: the same code path, the same question asked of every server,
-and no server is identified.
+**Documents go through `universalAccess`** on both mechanisms (§19), then on ACP the
+ancestor walk (`#documents-on-acp-are-walked`).
+
+**Containers on WAC** need `acl:default` *without* `acl:accessTo` (§20), which
+`universalAccess` cannot express: `setPublicAccess` on a container does not reach its
+children, so on its own it yields a diary of 401s while returning 2xx. The WAC ACL is
+written only on positive evidence that one exists: `hasResourceAcl` or
+`hasFallbackAcl`. `hasAccessibleAcl` is only the library's type guard, never evidence.
+
+**Containers on ACP** write nothing and stay owner-only
+(`#acp-containers-stay-owner-only`): ACP member policies inherit recursively and add
+up, so the WAC shape has no safe equivalent, and each public document gets its own
+grant instead. Detection runs only after the WAC read refuses (on ESS, solid-client
+raises `AclIsAcrError` and reports neither ACL), so a WAC run's requests are unchanged.
+A mechanism that cannot be detected keeps the WAC refusal.
 
 It does not fall back to a wider grant either. The fallback would silently
 reopen the container listing that §20 exists to close, and it would be untested
@@ -1066,3 +1072,157 @@ entirely when it is already there, falling through to the same `trip.ttl` PUT
 precondition is still the authoritative guard — this only removes the ACL
 side effect that ran before it could fire. Mirrors `ensureContainer`'s own
 "any non-ok HEAD reads as absent" rule, so it costs no new failure mode.
+
+## Why the access tests fake fetch
+
+The request sequence of `getResourceInfoWithAcr` is a property of @inrupt/solid-client, not of this
+project. `access.acp.test.ts` therefore keeps a stateful `FakePod` behind the injected `fetch`,
+seeded from `test/fixtures/ess/*.json`, rather than MSW handlers that encode that sequence. See
+`access.test.ts` header for the three properties asserted.
+
+## The ACP owner-only check walks the ACR itself
+
+`acpOwnerOnlyViolation` does not use solid-client's `getPolicyUrlAll` family. Those getters go
+through `internal/getPolicyUrls.mjs` (3.0.0), which looks up each `acp:accessControl` in the ACR's
+own dataset and returns `[]` for one that is not there. On ESS a child's ACR references
+`ACR-ID#POLICY-ID`, an access control defined in the root's ACR document. The library therefore
+reports such a child as having no policies at all, which is a vacuous pass. So the check reads the
+ACR thing's `accessControl` / `memberAccessControl` / `access` / `accessMembers` refs itself. That is
+why the ACP terms live in `lib/vocab.ts`. `accessMembers` is the policy-direct twin of
+`memberAccessControl`, so it counts in both the "all" and the member scope; omitting it let a public
+member policy pass the walk unseen. Every ref is followed via `acp:apply` / `acp:access`, and a ref
+typed `acp:Policy` is also checked directly, so a dual-typed ref cannot hide its `apply`. A ref that is neither typed
+`acp:Policy` nor leads anywhere via `apply`/`access` is evaluated as a policy as well: an untyped
+`acp:access <#pub>` carrying `acp:allow` was otherwise skipped, a false pass. Untyped, it is reported
+as "cannot be evaluated". Anything not found fails closed, and so does an ACR whose document does
+not describe its own URL.
+
+An allow policy passes only when every `allOf`/`anyOf` matcher has exactly one `acp:agent`, equal to
+the owner's WebID, and no `acp:client`, `acp:issuer` or `acp:vc`. `noneOf` is ignored because it only
+narrows. Deny-only policies are skipped. An allow policy with no matcher is refused. Every violation
+is reported, joined, so a public policy is named even beside an unresolvable one.
+
+## ACP containers stay owner-only
+
+Task 4, decisions §40. The WAC container shape (public read reaching the children, listing shut)
+has no verified ACP equivalent, so on ACP the container calls write no ACR at all. `setContainerAccess`
+asks `detectMechanism` once the target exists, but only after the WAC ACL read refuses: probing
+first added a HEAD on the `.acl` to every WAC run, which the CSS precondition test forbids. On `acp` it runs the owner-only check (with
+cross-document resolution) and returns read/append/write and `inherits` false,
+`inheritsVerifiedBy: "notApplicable"`, `verifiedBy: "rules"`. A public grant is refused, never
+deleted. ACP needs the owner's `webId`, so its absence is an error. An unknown mechanism returns the WAC
+refusal unchanged, so the WAC path is byte-for-byte as before. `initialiseContainers` then runs
+`acpAncestorWalk` on `travel/settings/`: the deepest container's ancestors include the other three,
+and a public member policy above them would reach everything below. Documents still go through
+`universalAccess` (`#resource-kind-and-mechanism-are-the-two-branches`).
+
+## WAC-Allow without public
+
+solid-client parses `WAC-Allow` into `public: {read:false, ...}` even when the header has no
+`public=` part. What that absence means depends on the mechanism, so `readWacAllow` captures the raw
+header through a wrapping fetch (no extra request), and `serverEvidence` decides:
+
+- **WAC:** an absence means no public modes. CSS 7.2.0 writes `public=` only when the public modes
+  are non-empty (`WacAllowMetadataWriter.js`), so a private document's header has no `public=`, and
+  that is still the server's word: `verifiedBy: "server"`, `read:false`. The earlier version of this note
+  said "CSS always sends `public=`". That was wrong, and it cost private WAC documents their server
+  evidence for one commit.
+- **ACP:** an absence says nothing. ESS sends the owner `user="read control write"` alone, even on a
+  granted document (Task 1's `owner-head-granted-doc.json`), so the caller falls back to the stored
+  rules, `verifiedBy: "rules"`, plus the ancestor walk.
+
+A header that does name `public=` is server evidence on either mechanism, and `getAccess` then skips
+detection.
+
+**This cross-check is load-bearing on WAC.** `universalAccess.setPublicAccess` swallows a failed ACL
+save: `saveUpdatedAcl` (access/wac.mjs) catches it and returns null, and `setPublicAccess`
+(universal/setPublicAccess.mjs) ignores that and returns `getPublicAccess` of the unchanged ACL. A
+failed write is invisible to `applyDocumentPublicRead`, so the WAC-Allow read-back is what catches it.
+Note also that the library updates an existing ACL with PATCH, not PUT.
+
+## Documents on ACP are walked
+
+On ACP a document's own ACR is not the whole answer: an ancestor's member policy can pass public read
+down. So document `makePublic`/`makePrivate`, `setInheritedPublicRead` and `getAccess`'s rules
+fallback detect the mechanism **once per operation** (`detectOnce`; for writes, after the apply
+half so its refusal still comes first) and pass it down. A detection failure is an error, never a
+default: skipping the walk on an unknown mechanism let a failed probe after a revoke return `ok`
+while an ancestor still passed public read down. On ACP, `walkIfAcp` runs `acpAncestorWalk`; a walk
+failure is an error, never `read:false`. ACP without a `webId` is an error, and a document write
+with no `webId` detects first, so on ACP, or when that detection fails, it is refused before the
+apply writes any ACR.
+
+**No anonymous HEAD in verification.** The decision is not to add one. This module uses only the fetch
+it is handed (`CALLS` asserts it), and that fetch is the owner's session. An anonymous probe would need
+the ambient `fetch`, the silent downgrade `AccessOptions` warns against. It would also be one sample
+of one resource at one instant, so no stronger evidence than the read-back plus the walk, and a
+logged-out browser request to ESS adds a CORS dependency. Enforcement is still proved only from the
+denied context, in the manual live check (Task 8).
+
+## setInheritedPublicRead
+
+For documents WAC makes public through their container's `acl:default`. On WAC it writes nothing
+and reads nothing beyond detection, returning `{ url, governedBy: "container" }`. That is a separate
+shape, so it cannot be mistaken for a verified `read`. On ACP it is the document path above plus
+`governedBy: "own"`, reusing that one detection. If detection fails, one plain read names a network
+or HTTP failure (`readFailure`). Otherwise the detection's `accessUnverified` stands.
+
+## Blank-node references fail closed
+
+`getUrlAll` returns only named nodes, so a blank-node object under any ACP reference predicate
+(`accessControl`, `memberAccessControl`, `access`, `accessMembers`, `apply`, `allOf`, `anyOf`) was
+silently skipped: a public policy written as a blank node passed. `refsOf` reads with `getTermAll`
+and reports any object that is not a NamedNode as a violation. Blank nodes cannot be looked up
+across documents, so refusing them is the only safe reading. `parentOf` likewise returns `null`
+rather than throwing, and `acpAncestorWalk` turns a non-URL into `accessUnverified`.
+
+## Cross-document policy references are resolved, not refused
+
+A ruling recorded during Task 3. `resolveAcrReferences` fetches each document a reference needs, with
+the owner's fetch, until nothing new is missing. Each document must be same-origin with the
+**referencing ACR document**, not with the storage resource, because ESS ACRs live on
+`authorization.inrupt.com`. It must answer 2xx and must describe itself as `acp:AccessControlResource`.
+If not, it stays missing, the reference fails closed, and a cross-origin one is never requested. The
+cache lives for one operation, and `null` marks a document that failed or was refused.
+
+## The ancestor walk ends at pim:Storage or fails
+
+ACP inheritance is recursive, so `acpAncestorWalk` checks the **member** policies of every ancestor
+from the parent upward. It stops after the one whose `Link: rel="type"` carries `PIM.Storage`.
+Reaching the origin without it, an unreadable ancestor, or one with no accessible ACR is
+`accessUnverified`. The walk never requests anything above the storage root.
+
+Mutation control, 2026-11-30: with `if (url) return ok(null);` as the walk's first line,
+`npx vitest run lib/pod/access.acp.test.ts` gave `Tests 10 failed | 20 passed (30)`. The 10 were every
+`acpAncestorWalk` test, including the passes, since each asserts the reads it made. Reverted -> 30 passed.
+
+## One publish detects and walks once
+
+`publishTrip`/`unpublishTrip` touch the container, every indexed entry, `trip.ttl` and
+`entries.ttl`: all on one Pod, under shared ancestors. Each call detecting and walking afresh
+cost a detection and a full walk per entry. So `save-trip.ts` makes one `AccessContext` (`{}`)
+per publish and passes it to every `access.ts` call. `access.ts` fills it lazily: the first
+detection's mechanism, each ancestor's walk result, and the ACR documents resolved. Only
+`access.ts` reads it, so no other module learns the mechanism. It must never outlive the
+operation: within one publish nothing rewrites an ancestor's ACR (ACP containers are never
+written), across operations something may have.
+
+## Unpublish revokes first
+
+`unpublishTrip` revokes the container, every indexed entry and `trip.ttl`/`entries.ttl`
+**before** the `trip.ttl` PUT that says draft, and any revoke failure stops at `acl` with no
+trip or diary write. The other order left a window, and on failure a resting state, in which
+the trip said draft while its bytes stayed public. Now a failure leaves the trip saying
+published with some of it already private: it fails closed, and a retry converges. Publish
+keeps its order (status first, then grants), so a failed grant leaves less public, not more.
+The studio words an unfinished unpublish as such, never "publish again". When the `trip.ttl` write after
+the revoke fails its precondition (`refetch`), the studio says reload: a retry on the stale ETag
+would only 412 again.
+
+## A status change is never a bare PUT
+
+`saveTrip` writes only the trip document, so a status change through it would flip `dy:status`
+without the container ACL, entry ACLs or diary row following. It refuses a create as published
+(a create is a draft, published afterwards) and an update whose status differs from
+`storedStatus`, the status the Pod holds now. The studio hook sends such a change to
+`publishTrip`/`unpublishTrip` instead, which write every field.

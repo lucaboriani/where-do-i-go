@@ -144,7 +144,13 @@ export function usePhotoPipeline({
       const source = await file.arrayBuffer();
       const derived = await pipelineFor().process(file);
       move({ key, name, state: "uploading" });
+      const webId = session.info.webId;
+      if (!webId) {
+        move({ key, name, state: "failed", message: "Sign in again: your WebID is unknown." });
+        return;
+      }
       const stored = await uploadPhoto({
+        webId,
         // The visitor's own authenticated fetch, never the ambient one
         // (invariant 4): a media PUT is a write, and anonymously it is a 401.
         fetch: session.fetch,

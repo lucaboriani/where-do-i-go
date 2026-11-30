@@ -10,7 +10,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { SCHEMA_VERSION } from "@/lib/vocab";
-import type { SaveTripReport } from "@/lib/pod/save-trip";
+import type { PublishTripReport, SaveTripReport } from "@/lib/pod/save-trip";
 import type { Trip } from "@/lib/pod/schema";
 import type { StudioSessionLike } from "@/lib/studio/session";
 import type { TripFormState } from "./use-trip-form";
@@ -18,9 +18,15 @@ import type { TripFormState } from "./use-trip-form";
 /* ══════════════════════════════════════════════ mock: the two dependencies ══ */
 
 const saveTripMock = vi.hoisted(() => vi.fn());
+const publishTripMock = vi.hoisted(() => vi.fn());
+const unpublishTripMock = vi.hoisted(() => vi.fn());
 const revalidateMock = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/pod/save-trip", () => ({ saveTrip: saveTripMock }));
+vi.mock("@/lib/pod/save-trip", () => ({
+  saveTrip: saveTripMock,
+  publishTrip: publishTripMock,
+  unpublishTrip: unpublishTripMock,
+}));
 vi.mock("@/lib/studio/revalidate", () => ({ revalidatePublicSite: revalidateMock }));
 
 afterEach(() => {
@@ -320,5 +326,327 @@ describe("useTripSave — `saving`, and what survives a throw", () => {
       await result.current.save();
     });
     expect(saveTripMock.mock.calls[0][0].revalidate).toBe(revalidateMock);
+  });
+});
+
+/* ═════════════════════ a status change goes through publish/unpublish (Task 7) ══ */
+
+const publishReport = (over: Partial<PublishTripReport> = {}): PublishTripReport => ({
+  tripUrl: `${POD}travel/trips/japan-2026/trip.ttl`,
+  completed: ["trip", "acl", "diary", "revalidate"],
+  recovery: "none",
+  etag: '"p1"',
+  ...over,
+});
+
+describe("useTripSave — a status change never goes through a bare saveTrip", () => {
+  it("hook: published -> draft calls unpublishTrip once with edited fields and stored ETag, never saveTrip", async () => {
+    unpublishTripMock.mockResolvedValue(publishReport());
+    const { result } = await mount({
+      initial: { trip: trip({ status: "published" }), etag: '"v1"' },
+      values: values({ name: "Japan, edited", status: "draft" }),
+    });
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(unpublishTripMock).toHaveBeenCalledTimes(1);
+    expect(publishTripMock).not.toHaveBeenCalled();
+    expect(saveTripMock).not.toHaveBeenCalled();
+    const call = unpublishTripMock.mock.calls[0][0];
+    expect(call).toMatchObject({ etag: '"v1"', podRoot: POD, webId: WEB_ID, fetch: session.fetch });
+    expect(call.trip).toMatchObject({ slug: "japan-2026", name: { value: "Japan, edited" } });
+    expect(call.revalidate).toBe(revalidateMock);
+    expect(result.current.outcome?.tone).toBe("ok");
+  });
+
+  it("hook: draft -> published -> draft in one session calls publish then unpublish (stored status tracked)", async () => {
+    publishTripMock.mockResolvedValue(publishReport({ etag: '"p1"' }));
+    unpublishTripMock.mockResolvedValue(publishReport({ etag: '"p2"' }));
+    const { result, rerender, props } = await mount({
+      initial: { trip: trip({ status: "draft" }), etag: '"v1"' },
+      values: values({ status: "published" }),
+    });
+
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(publishTripMock).toHaveBeenCalledTimes(1);
+    expect(publishTripMock.mock.calls[0][0]).toMatchObject({ etag: '"v1"' });
+    expect(result.current.target?.etag, "the new etag is held in state").toBe('"p1"');
+
+    rerender({ ...props, values: values({ status: "draft" }) });
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(unpublishTripMock).toHaveBeenCalledTimes(1);
+    expect(unpublishTripMock.mock.calls[0][0]).toMatchObject({ etag: '"p1"' });
+    expect(saveTripMock).not.toHaveBeenCalled();
+  });
+
+  it("hook: unchanged status calls saveTrip with storedStatus", async () => {
+    saveTripMock.mockResolvedValue(report({ etag: '"v2"' }));
+    const { result } = await mount({
+      initial: { trip: trip({ status: "published" }), etag: '"v1"' },
+      values: values({ name: "Renamed", status: "published" }),
+    });
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(saveTripMock).toHaveBeenCalledTimes(1);
+    expect(saveTripMock.mock.calls[0][0]).toMatchObject({ etag: '"v1"', storedStatus: "published" });
+    expect(publishTripMock).not.toHaveBeenCalled();
+    expect(unpublishTripMock).not.toHaveBeenCalled();
+  });
+
+  it("hook: a save after a create carries storedStatus draft and the create's etag", async () => {
+    saveTripMock.mockResolvedValue(report({ etag: '"v2"' }));
+    const { result } = await mount();
+    await act(async () => {
+      await result.current.save();
+    });
+    saveTripMock.mockClear();
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(saveTripMock.mock.calls[0][0]).toMatchObject({ etag: '"v2"', storedStatus: "draft" });
+  });
+
+  it('hook: an "acl" failure shows the "visibility did not finish" message', async () => {
+    publishTripMock.mockResolvedValue(
+      publishReport({
+        completed: ["trip"],
+        failed: { step: "acl", error: { kind: "http", url: `${POD}x`, status: 500 } },
+        recovery: "retry",
+      }),
+    );
+    const { result } = await mount({
+      initial: { trip: trip(), etag: '"v1"' },
+      values: values({ status: "published" }),
+    });
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(result.current.outcome?.tone).toBe("problem");
+    expect(result.current.outcome?.text).toMatch(/visibility did not finish/i);
+    expect(result.current.outcome?.text).toMatch(/publish again/i);
+    // The trip itself was written, so the next save conditions on its etag.
+    expect(result.current.target?.etag).toBe('"p1"');
+  });
+
+  it('hook: an unpublish "acl" failure has its own wording, never "publish again"', async () => {
+    // Revocation now precedes the trip.ttl write, so nothing completed.
+    unpublishTripMock.mockResolvedValue(
+      publishReport({
+        completed: [],
+        failed: { step: "acl", error: { kind: "http", url: `${POD}x`, status: 500 } },
+        recovery: "retry",
+      }),
+    );
+    const { result } = await mount({
+      initial: { trip: trip({ status: "published" }), etag: '"v1"' },
+      values: values({ status: "draft" }),
+    });
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(unpublishTripMock).toHaveBeenCalledTimes(1);
+    expect(result.current.outcome?.tone).toBe("problem");
+    expect(result.current.outcome?.text).not.toMatch(/publish again/i);
+    expect(result.current.outcome?.text).toMatch(/unpublish|draft/i);
+  });
+});
+
+describe("useTripSave — after an unfinished publish, the next save finishes it", () => {
+  const unfinished = (step: "acl" | "diary") =>
+    publishReport({
+      completed: step === "acl" ? ["trip"] : ["trip", "acl"],
+      failed: { step, error: { kind: "http", url: `${POD}x`, status: 500 } },
+      recovery: "retry",
+      etag: '"p1"',
+    });
+
+  it("publish fails at acl, form switched back to draft: save calls unpublishTrip, never saveTrip", async () => {
+    publishTripMock.mockResolvedValue(unfinished("acl"));
+    unpublishTripMock.mockResolvedValue(publishReport({ etag: '"p2"' }));
+    const { result, rerender, props } = await mount({
+      initial: { trip: trip({ status: "draft" }), etag: '"v1"' },
+      values: values({ status: "published" }),
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+
+    rerender({ ...props, values: values({ status: "draft" }) });
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(unpublishTripMock).toHaveBeenCalledTimes(1);
+    expect(unpublishTripMock.mock.calls[0][0]).toMatchObject({ etag: '"p1"' });
+    expect(saveTripMock, "a bare PUT would leave the granted documents public").not.toHaveBeenCalled();
+  });
+
+  it("publish fails at diary, form unchanged: save calls publishTrip again", async () => {
+    publishTripMock.mockResolvedValueOnce(unfinished("diary"));
+    publishTripMock.mockResolvedValueOnce(publishReport({ etag: '"p2"' }));
+    const { result } = await mount({
+      initial: { trip: trip({ status: "draft" }), etag: '"v1"' },
+      values: values({ status: "published" }),
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(publishTripMock).toHaveBeenCalledTimes(2);
+    expect(publishTripMock.mock.calls[1][0]).toMatchObject({ etag: '"p1"' });
+    expect(saveTripMock).not.toHaveBeenCalled();
+  });
+
+  it("unpublish fails at acl before trip.ttl, form switched back to published: save calls publishTrip, never saveTrip", async () => {
+    // Revocation precedes the trip.ttl write, so nothing completed — yet some
+    // documents may already be private. The next save must still go through
+    // the status-change path, conditioned on the ETag it started from.
+    unpublishTripMock.mockResolvedValue(
+      publishReport({
+        completed: [],
+        failed: { step: "acl", error: { kind: "http", url: `${POD}x`, status: 500 } },
+        recovery: "retry",
+        etag: undefined,
+      }),
+    );
+    publishTripMock.mockResolvedValue(publishReport({ etag: '"p2"' }));
+    saveTripMock.mockResolvedValue(report({ etag: '"v9"' }));
+    const { result, rerender, props } = await mount({
+      initial: { trip: trip({ status: "published" }), etag: '"v1"' },
+      values: values({ status: "draft" }),
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(unpublishTripMock).toHaveBeenCalledTimes(1);
+
+    rerender({ ...props, values: values({ status: "published" }) });
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(saveTripMock, "a bare PUT would leave the revoked documents private").not.toHaveBeenCalled();
+    expect(publishTripMock).toHaveBeenCalledTimes(1);
+    expect(publishTripMock.mock.calls[0][0]).toMatchObject({ etag: '"v1"' });
+  });
+
+  it("unpublish: trip.ttl 412 after the revoke says reload, not 'save it as a draft again'", async () => {
+    unpublishTripMock.mockResolvedValue(
+      publishReport({
+        completed: ["acl"],
+        failed: { step: "trip", error: { kind: "http", url: `${POD}x`, status: 412 } },
+        recovery: "refetch",
+        etag: undefined,
+      }),
+    );
+    const { result } = await mount({
+      initial: { trip: trip({ status: "published" }), etag: '"v1"' },
+      values: values({ status: "draft" }),
+    });
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(result.current.outcome?.tone).toBe("problem");
+    // A retry on a stale ETag 412s again; only a reload gets a fresh one.
+    expect(result.current.outcome?.text).toMatch(/reload/i);
+    expect(result.current.outcome?.text).not.toMatch(/save it as a draft again/i);
+  });
+
+  it("once the retry completes, an unchanged-status save goes back to saveTrip", async () => {
+    publishTripMock.mockResolvedValueOnce(unfinished("diary"));
+    publishTripMock.mockResolvedValueOnce(publishReport({ etag: '"p2"' }));
+    saveTripMock.mockResolvedValue(report({ etag: '"v9"' }));
+    const { result } = await mount({
+      initial: { trip: trip({ status: "draft" }), etag: '"v1"' },
+      values: values({ status: "published" }),
+    });
+    for (let i = 0; i < 2; i++) {
+      await act(async () => {
+        await result.current.save();
+      });
+    }
+    expect(saveTripMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(publishTripMock).toHaveBeenCalledTimes(2);
+    expect(saveTripMock).toHaveBeenCalledTimes(1);
+    expect(saveTripMock.mock.calls[0][0]).toMatchObject({ etag: '"p2"', storedStatus: "published" });
+  });
+
+  it("unpublish revokes, then trip.ttl fails, form switched back to published: save calls publishTrip, never saveTrip", async () => {
+    // The revoke landed but trip.ttl did not — still a part-way unpublish.
+    unpublishTripMock.mockResolvedValue(
+      publishReport({
+        completed: ["acl"],
+        failed: { step: "trip", error: { kind: "http", url: `${POD}x`, status: 500 } },
+        recovery: "retry",
+        etag: undefined,
+      }),
+    );
+    publishTripMock.mockResolvedValue(publishReport({ etag: '"p2"' }));
+    saveTripMock.mockResolvedValue(report({ etag: '"v9"' }));
+    const { result, rerender, props } = await mount({
+      initial: { trip: trip({ status: "published" }), etag: '"v1"' },
+      values: values({ status: "draft" }),
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(unpublishTripMock).toHaveBeenCalledTimes(1);
+
+    rerender({ ...props, values: values({ status: "published" }) });
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(saveTripMock, "a bare PUT would leave the revoked documents private").not.toHaveBeenCalled();
+    expect(publishTripMock).toHaveBeenCalledTimes(1);
+    expect(publishTripMock.mock.calls[0][0]).toMatchObject({ etag: '"v1"' });
+  });
+
+  it("unpublish: acl failure with recovery refetch is the ordinary unfinished message, not 'reload'", async () => {
+    // The trip.ttl ETag was never sent, so nothing changed on the Pod to reload for.
+    unpublishTripMock.mockResolvedValue(
+      publishReport({
+        completed: [],
+        failed: { step: "acl", error: { kind: "http", url: `${POD}x`, status: 412 } },
+        recovery: "refetch",
+        etag: undefined,
+      }),
+    );
+    const { result } = await mount({
+      initial: { trip: trip({ status: "published" }), etag: '"v1"' },
+      values: values({ status: "draft" }),
+    });
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(result.current.outcome?.tone).toBe("problem");
+    expect(result.current.outcome?.text).toMatch(/unpublishing did not finish/i);
+    expect(result.current.outcome?.text).not.toMatch(/changed on your Pod|reload/i);
   });
 });

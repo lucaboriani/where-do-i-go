@@ -43,8 +43,10 @@ const DIARY_URL = diaryUrl(POD_ROOT);
 
 /* -------------------------------------------------- mock: lib/pod/access.ts */
 
-const { containerCalls } = vi.hoisted(() => ({
+const { containerCalls, grants, outcome } = vi.hoisted(() => ({
   containerCalls: [] as { url: string; publicChildren?: boolean }[],
+  grants: [] as { url: string; read: boolean; webId?: string }[],
+  outcome: { failGrant: false },
 }));
 
 vi.mock("@/lib/pod/access", () => {
@@ -76,6 +78,13 @@ vi.mock("@/lib/pod/access", () => {
       containerCalls.push({ url, publicChildren: opts?.publicChildren });
       return { ok: true as const, value: state(url, opts?.publicChildren) };
     },
+    setInheritedPublicRead: async (url: string, read: boolean, o: { webId?: string }) => {
+      grants.push({ url, read, webId: o?.webId });
+      if (outcome.failGrant) {
+        return { ok: false as const, error: { kind: "http" as const, url, status: 500 } };
+      }
+      return { ok: true as const, value: { url, governedBy: "container" as const } };
+    },
     initialiseContainers: async (opts: { podRoot: string }) => {
       const root = opts.podRoot.endsWith("/") ? opts.podRoot : `${opts.podRoot}/`;
       const containers = FOUR(root);
@@ -90,6 +99,8 @@ vi.mock("@/lib/pod/access", () => {
 
 afterEach(() => {
   containerCalls.length = 0;
+  grants.length = 0;
+  outcome.failGrant = false;
 });
 
 /* ------------------------------------------------------------------ helpers */
@@ -246,5 +257,45 @@ describe("ensurePodInitialised — first run on a blank Pod", () => {
     // exists", but the same PARSED value, both times.
     const diaryTwice = await readDiary(DIARY_URL, { fetch: globalThis.fetch });
     expect(diaryTwice.ok && diaryTwice.value.trips).toEqual([]);
+  });
+});
+
+describe("ensurePodInitialised — diary.ttl's own public read, where WAC would inherit it", () => {
+  // Built per call: globalThis.fetch is MSW-patched only once the test runs.
+  const opts = () => ({ fetch: globalThis.fetch, podRoot: POD_ROOT, webId: WEBID });
+
+  it("ensurePodInitialised grants diary.ttl read:true", async () => {
+    const ensurePodInitialised = await loadEnsure();
+    podFake();
+
+    const r = await ensurePodInitialised(opts());
+
+    expect(r.ok).toBe(true);
+    expect(grants).toEqual([{ url: DIARY_URL, read: true, webId: WEBID }]);
+  });
+
+  it("ensurePodInitialised grants diary.ttl read:true also on a 412", async () => {
+    const ensurePodInitialised = await loadEnsure();
+    podFake();
+    await ensurePodInitialised(opts());
+    grants.length = 0;
+
+    // The second run's create answers 412; the grant must still be made.
+    const r = await ensurePodInitialised(opts());
+
+    expect(r.ok).toBe(true);
+    expect(grants).toEqual([{ url: DIARY_URL, read: true, webId: WEBID }]);
+  });
+
+  it("a failed grant is returned as the error, not swallowed", async () => {
+    const ensurePodInitialised = await loadEnsure();
+    podFake();
+    outcome.failGrant = true;
+
+    const r = await ensurePodInitialised(opts());
+
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error).toMatchObject({ kind: "http", url: DIARY_URL, status: 500 });
   });
 });

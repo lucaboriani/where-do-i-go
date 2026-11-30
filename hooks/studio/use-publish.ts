@@ -48,6 +48,8 @@ export function usePublish({ session, target }: PublishSeed): Publish {
   /** The trip path: never guarded, always through publishTrip/unpublishTrip. */
   async function runTrip(status: Status): Promise<void> {
     if (target.kind !== "trip") return;
+    const webId = session.info.webId;
+    if (!webId) return setError("Sign in again: your WebID is unknown.");
     setPending(true);
     setError(null);
     const run = status === "published" ? publishTrip : unpublishTrip;
@@ -56,7 +58,7 @@ export function usePublish({ session, target }: PublishSeed): Publish {
       trip: target.trip,
       podRoot: target.podRoot,
       etag: target.etag,
-      webId: session.info.webId,
+      webId,
       revalidate: revalidatePublicSite,
     });
     setPending(false);

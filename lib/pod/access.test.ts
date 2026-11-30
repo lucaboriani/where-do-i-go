@@ -10,6 +10,7 @@ import {
   makePublic,
   resolveContainerAcl,
   serverListingContradiction,
+  setInheritedPublicRead,
 } from "@/lib/pod/access";
 import type { AccessState } from "@/lib/pod/access";
 
@@ -99,6 +100,7 @@ const CALLS: [name: string, call: (fetch: typeof globalThis.fetch) => Promise<Re
   // are held to applies to it too. Left out of this list it was exported with no
   // test at all.
   ["createContainer", (fetch) => createContainer(CONTAINER, { fetch, webId: WEBID })],
+  ["setInheritedPublicRead", (fetch) => setInheritedPublicRead(DOC, true, { fetch, webId: WEBID })],
 ];
 
 async function settle<T>(promise: Promise<T>): Promise<{ returned?: T; threw?: unknown }> {
@@ -317,7 +319,7 @@ describe("applyDocumentPublicRead, the document write's apply half", () => {
    */
   it("is where makePublic's refusal against that server is decided", async () => {
     const half = await applyDocumentPublicRead(DOC, yesMan(), true);
-    const whole = await makePublic(DOC, { fetch: yesMan() });
+    const whole = await makePublic(DOC, { fetch: yesMan(), webId: WEBID });
 
     expect(half.ok).toBe(false);
     expect(whole.ok).toBe(false);

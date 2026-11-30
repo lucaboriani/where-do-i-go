@@ -1793,7 +1793,7 @@ describe("a binary derivative through putGuarded", () => {
       thumb: { blob: webp(other) },
     };
 
-    const first = await uploadPhoto({ fetch: ownerFetch, podRoot: POD, source, derivatives });
+    const first = await uploadPhoto({ fetch: ownerFetch, podRoot: POD, webId, source, derivatives });
     expect(first.ok, first.ok ? "" : renderError(first.error)).toBe(true);
     if (!first.ok) return;
 
@@ -1816,7 +1816,7 @@ describe("a binary derivative through putGuarded", () => {
     // path a 412 means the bytes are already there. The request log is how that
     // is distinguished from a second upload that quietly overwrote.
     const rec = recording(ownerFetch);
-    const second = await uploadPhoto({ fetch: rec.fetch, podRoot: POD, source, derivatives });
+    const second = await uploadPhoto({ fetch: rec.fetch, podRoot: POD, webId, source, derivatives });
     expect(second.ok, second.ok ? "" : renderError(second.error)).toBe(true);
     if (!second.ok) return;
     expect(second.value).toEqual(first.value);

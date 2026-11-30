@@ -1,0 +1,27 @@
+[
+  {
+    "request": {
+      "method": "HEAD",
+      "url": "https://storage.inrupt.com/POD-ID/"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "accept-patch": "application/sparql-update",
+        "accept-post": "application/n-triples,text/turtle,*/*,application/ld+json",
+        "accept-put": "text/rdf+n3,application/n-triples,application/n-quads,application/ld+json,application/trig,text/turtle,*/*,application/rdf+json,application/rdf+xml",
+        "allow": "GET,HEAD,OPTIONS,PATCH,PUT,POST",
+        "cache-control": "must-revalidate, no-transform, max-age=0, private",
+        "connection": "close",
+        "content-type": "text/turtle",
+        "etag": "\"ef6b668452069888c994504b0a9d073ad4241663fd278b2b71951db7d7c11920\"",
+        "last-modified": "Wed, 18 Nov 2026 06:20:41 GMT",
+        "link": "<http://www.w3.org/ns/ldp#Container>; rel=\"type\", <http://www.w3.org/ns/ldp#Resource>; rel=\"type\", <http://www.w3.org/ns/ldp#RDFSource>; rel=\"type\", <http://www.w3.org/ns/ldp#BasicContainer>; rel=\"type\", <http://www.w3.org/ns/pim/space#Storage>; rel=\"type\", <https://authorization.inrupt.com/ACR-ID>; rel=\"acl\"",
+        "strict-transport-security": "max-age=31536000; includeSubDomains",
+        "vary": "Origin,Accept",
+        "wac-allow": "user=\"read control write\""
+      },
+      "body": ""
+    }
+  }
+]

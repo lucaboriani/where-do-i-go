@@ -8,6 +8,7 @@
 // FOR — a hardcoded "webp" anywhere in this file is a defect even where it
 // looks harmless. ./notes.md#the-encoder-can-answer-a-different-type
 import { extensionFor } from "./targets";
+import { setInheritedPublicRead } from "@/lib/pod/access";
 import { putGuarded } from "@/lib/pod/write";
 import { err, ok, type Result } from "@/lib/pod/result";
 import type { PodFetch } from "@/lib/pod/rdf";
@@ -39,6 +40,8 @@ export type UploadPhotoOptions = {
    *  (invariant 4). Never defaulted to the ambient one. */
   fetch: PodFetch;
   podRoot: string;
+  /** The owner's WebID, for the per-document public read on ACP Pods. */
+  webId: string;
   /** The ORIGINAL file bytes. Hashed for the path; never uploaded (§9). */
   source: ArrayBuffer;
   derivatives: { web: Derivative & { width: number; height: number }; thumb: Derivative };
@@ -53,11 +56,19 @@ export type UploadPhotoOptions = {
  * turns it into "every failure is success". A 507 must stay a 507.
  * See ./notes.md#412-is-reuse-and-nothing-else-is
  */
-async function putDerivative(fetch: PodFetch, url: string, blob: Blob): Promise<Result<null>> {
+async function putDerivative(
+  fetch: PodFetch,
+  url: string,
+  blob: Blob,
+  webId: string,
+): Promise<Result<null>> {
   const written = await putGuarded(fetch, url, blob, { create: true }, blob.type);
-  if (written.ok) return ok(null);
-  if (written.error.kind === "http" && written.error.status === 412) return ok(null);
-  return err(written.error);
+  if (!written.ok && !(written.error.kind === "http" && written.error.status === 412)) {
+    return err(written.error);
+  }
+  // Also on reuse: a derivative stored before the grant existed still needs it.
+  const granted = await setInheritedPublicRead(url, true, { fetch, webId });
+  return granted.ok ? ok(null) : err(granted.error);
 }
 
 export async function uploadPhoto(opts: UploadPhotoOptions): Promise<Result<Photo>> {
@@ -88,9 +99,9 @@ export async function uploadPhoto(opts: UploadPhotoOptions): Promise<Result<Phot
    * idempotent, so "retry" is the whole recovery action.
    * See ./notes.md#why-uploadphoto-returns-a-bare-result
    */
-  const wrote = await putDerivative(opts.fetch, contentUrl, web.blob);
+  const wrote = await putDerivative(opts.fetch, contentUrl, web.blob, opts.webId);
   if (!wrote.ok) return err(wrote.error);
-  const wroteThumb = await putDerivative(opts.fetch, thumbnailUrl, thumb.blob);
+  const wroteThumb = await putDerivative(opts.fetch, thumbnailUrl, thumb.blob, opts.webId);
   if (!wroteThumb.ok) return err(wroteThumb.error);
 
   return ok({

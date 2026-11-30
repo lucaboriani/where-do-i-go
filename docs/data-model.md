@@ -249,14 +249,15 @@ adding it, the boundary has been broken.
 
 **But the index is not the only channel.** Phase 0 showed that a publicly readable `entries/`
 container can be enumerated by anyone, and `ldp:contains` names every draft resource. Draft
-*content* stays protected by its ACL on both WAC and ACP; draft *existence and slug* do not, and
-slugs are derived from titles. The index guarantee is real but narrower than it sounds: it
-prevents the public site from leaking a draft, not the Pod from doing so.
+*content* stays protected by its own access rules, but a listable container would leak draft
+*existence and slug*, and slugs are derived from titles. The index guarantee is narrower than
+it sounds: it keeps the public site from leaking a draft, not the Pod. Closing the listing does
+that, and it is closed on both mechanisms:
 
 On WAC the fix is to grant the public `acl:default` on the container **without**
 `acl:accessTo` — children stay readable, the listing closes, the authenticated studio still
-enumerates. Verified. **The ACP equivalent is untested**, so on a hosted Pod assume draft slugs
-are discoverable until proven otherwise, and do not put anything in a slug you would not publish.
+enumerates. Verified. On ACP, listings stay owner-only too: containers are never granted, so
+draft slugs are not listable (`docs/decisions.md` §40).
 
 ### Media is one global container
 
@@ -325,9 +326,10 @@ stays protected, draft existence and title do not (§4, `docs/decisions.md` §20
 | `/travel/media-private/`, if used | no | no | owner |
 
 In WAC terms that is the public getting `acl:default` on each container without `acl:accessTo`:
-children are readable, the listing is not. Verified on Community Solid Server; **no verified ACP
-equivalent exists**, so on an ACP Pod this shape is unproven and `lib/pod/access.ts` reports
-`accessUnverified` rather than granting something wider that nobody has measured.
+children are readable, the listing is not. Verified on Community Solid Server. On ACP, containers
+stay owner-only and documents get per-file public grants through `setInheritedPublicRead` /
+`makePublic` in `lib/pod/access.ts`, verified by the rules read-back and the ancestor walk to
+`pim:Storage`; see `docs/decisions.md` §40.
 
 Each container needs its own ACL. Inheritance reaches arbitrary depth — an ACL on
 `/travel/trips/` alone makes a document three levels below it readable — but a container with no
@@ -353,6 +355,13 @@ So: every access-control operation goes through one interface with roughly four 
 `makePublic(url)`, `makePrivate(url)`, `getAccess(url)`, `initialiseContainers()`. Two
 implementations behind it. Nothing else in the codebase touches access control. If ACL
 handling leaks into feature code, the eventual migration becomes a rewrite.
+
+One addition, for ACP (`docs/decisions.md` §40): `setInheritedPublicRead(url, read)`, for a
+*document* that WAC makes public through its container's default (diary, trip, index, media
+derivatives). On WAC it is a no-op and says so (`governedBy: "container"`), never claiming the
+requested `read`. On ACP, where containers stay owner-only, it grants or revokes the document's
+own public read and verifies it, ancestors included (`governedBy: "own"`). The mechanism is
+detected inside `access.ts` only, once per operation, on positive evidence.
 
 ### First-run setup
 

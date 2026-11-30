@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
 import { mediaContainer, mediaHash, uploadPhoto } from "@/lib/media/upload";
@@ -10,6 +10,25 @@ import type { PodFetch } from "@/lib/pod/rdf";
  * about what goes on the wire.
  */
 const POD = "https://pod.test.example/";
+const WEBID = "https://pod.test.example/profile/card#me";
+
+const { grants, outcome } = vi.hoisted(() => ({
+  grants: [] as { url: string; read: boolean; webId?: string }[],
+  outcome: { failGrant: false },
+}));
+vi.mock("@/lib/pod/access", () => ({
+  setInheritedPublicRead: async (url: string, read: boolean, o: { webId?: string }) => {
+    grants.push({ url, read, webId: o?.webId });
+    if (outcome.failGrant) {
+      return { ok: false as const, error: { kind: "http" as const, url, status: 500 } };
+    }
+    return { ok: true as const, value: { url, governedBy: "container" as const } };
+  },
+}));
+afterEach(() => {
+  grants.length = 0;
+  outcome.failGrant = false;
+});
 
 const blobOf = (bytes: number[], type: string) => new Blob([new Uint8Array(bytes)], { type });
 
@@ -55,6 +74,7 @@ describe("uploadPhoto", () => {
     const result = await uploadPhoto({
       fetch: fetch as PodFetch,
       podRoot: POD,
+      webId: WEBID,
       source: new Uint8Array([9, 9, 9]).buffer,
       derivatives: derivatives(),
       blurDataUrl: "data:image/webp;base64,AAAA",
@@ -84,6 +104,7 @@ describe("uploadPhoto", () => {
     const result = await uploadPhoto({
       fetch: fetch as PodFetch,
       podRoot: POD,
+      webId: WEBID,
       source: new Uint8Array([7]).buffer,
       derivatives: {
         web: { blob: blobOf([1], "image/png"), width: 800, height: 600 },
@@ -109,6 +130,7 @@ describe("uploadPhoto", () => {
     const result = await uploadPhoto({
       fetch: fetch as PodFetch,
       podRoot: POD,
+      webId: WEBID,
       source: new Uint8Array([1]).buffer,
       derivatives: derivatives(),
     });
@@ -126,6 +148,7 @@ describe("uploadPhoto", () => {
     const result = await uploadPhoto({
       fetch: fetch as PodFetch,
       podRoot: POD,
+      webId: WEBID,
       source: new Uint8Array([1]).buffer,
       derivatives: derivatives(),
     });
@@ -139,6 +162,7 @@ describe("uploadPhoto", () => {
     const result = await uploadPhoto({
       fetch: fetch as PodFetch,
       podRoot: POD,
+      webId: WEBID,
       source: new Uint8Array([1]).buffer,
       derivatives: {
         web: { blob: blobOf([1], "image/avif"), width: 10, height: 10 },
@@ -186,6 +210,7 @@ describe("uploadPhoto", () => {
     const first = await uploadPhoto({
       fetch: fetch as PodFetch,
       podRoot: POD,
+      webId: WEBID,
       source,
       derivatives: derivatives(),
     });
@@ -217,6 +242,7 @@ describe("uploadPhoto", () => {
     const second = await uploadPhoto({
       fetch: fetch as PodFetch,
       podRoot: POD,
+      webId: WEBID,
       source,
       derivatives: derivatives(),
     });
@@ -232,5 +258,53 @@ describe("uploadPhoto", () => {
     expect(second.value.thumbnailUrl).toBe(
       `${mediaContainer(POD, await mediaHash(source))}thumb.webp`,
     );
+  });
+});
+
+describe("uploadPhoto — per-document public read on web and thumb", () => {
+  const upload = () =>
+    uploadPhoto({
+      fetch: fetch as PodFetch,
+      podRoot: POD,
+      source: new Uint8Array([3, 1]).buffer,
+      derivatives: derivatives(),
+      webId: WEBID,
+    });
+
+  it("uploadPhoto grants web and thumb read:true with the caller's webId", async () => {
+    server.use(http.put(`${POD}travel/media/*/*`, () => new HttpResponse(null, { status: 201 })));
+
+    const result = await upload();
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(grants).toEqual([
+      { url: result.value.contentUrl, read: true, webId: WEBID },
+      { url: result.value.thumbnailUrl, read: true, webId: WEBID },
+    ]);
+  });
+
+  it("uploadPhoto grants web and thumb read:true also on 412 reuse", async () => {
+    server.use(http.put(`${POD}travel/media/*/*`, () => new HttpResponse(null, { status: 412 })));
+
+    const result = await upload();
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(grants).toEqual([
+      { url: result.value.contentUrl, read: true, webId: WEBID },
+      { url: result.value.thumbnailUrl, read: true, webId: WEBID },
+    ]);
+  });
+
+  it("a failed grant is returned as the error, so the photo is not reported uploaded", async () => {
+    server.use(http.put(`${POD}travel/media/*/*`, () => new HttpResponse(null, { status: 201 })));
+    outcome.failGrant = true;
+
+    const result = await upload();
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({ kind: "http", status: 500 });
   });
 });

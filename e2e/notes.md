@@ -339,3 +339,11 @@ The iOS focus-zoom check (a field under 16px) passed against the unchanged studi
 control is under 16px. A planted `text-sm` on the trip description `<textarea>` turned it red on
 both trip screens with `<textarea> "Description" 14px`. The plant was reverted and `git diff` was
 empty.
+
+## detection-head-is-fulfilled
+
+`collectUploads` fulfils the derivative PUTs, so the document never exists on the Pod. Since
+`putDerivative` calls `setInheritedPublicRead`, whose `detectMechanism` HEADs that document, an
+unfulfilled HEAD reaches the real Pod as a 404 and the slot fails. The HEAD is answered 200 with
+`Link: rel="acl"` naming `travel/.acl`, the one ACL the seeder writes (media/ has none), which is read for real: WAC evidence,
+so the grant is a no-op. Only URLs already collected are answered; any other HEAD is forwarded.

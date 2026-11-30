@@ -23,6 +23,7 @@ export const NS = {
   rdf: "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
   rdfs: "http://www.w3.org/2000/01/rdf-schema#",
   foaf: "http://xmlns.com/foaf/0.1/",
+  acp: "http://www.w3.org/ns/solid/acp#",
 
   /**
    * Resolved 2026-09-16: the example.org placeholder blocker is cleared. A
@@ -202,6 +203,30 @@ export const RDF = {
 export const LDP = {
   contains: `${NS.ldp}contains`,
   BasicContainer: `${NS.ldp}BasicContainer`,
+} as const;
+
+/** The storage root marker, read from a `Link: rel="type"` header. */
+export const PIM = {
+  Storage: `${NS.pim}Storage`,
+} as const;
+
+/** Access Control Policy terms, read only by lib/pod/access.ts. */
+export const ACP = {
+  AccessControlResource: `${NS.acp}AccessControlResource`,
+  Policy: `${NS.acp}Policy`,
+  Matcher: `${NS.acp}Matcher`,
+  accessControl: `${NS.acp}accessControl`,
+  memberAccessControl: `${NS.acp}memberAccessControl`,
+  access: `${NS.acp}access`,
+  accessMembers: `${NS.acp}accessMembers`,
+  apply: `${NS.acp}apply`,
+  allow: `${NS.acp}allow`,
+  allOf: `${NS.acp}allOf`,
+  anyOf: `${NS.acp}anyOf`,
+  agent: `${NS.acp}agent`,
+  client: `${NS.acp}client`,
+  issuer: `${NS.acp}issuer`,
+  vc: `${NS.acp}vc`,
 } as const;
 
 export const SOLID = {
