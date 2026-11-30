@@ -54,6 +54,13 @@ vocabulary. Sniffing the link relation reports WAC for an ACP server;
 the type guard in `resolveContainerAcl`, never evidence. For the same reason
 `isAcpControlled` is not used: it swallows ACR read failures into `false`.
 
+The fall-through is pinned by "the ACR HEAD/GET fails once": the WAC check then
+reads a good ACR as an ACL, and only solid-client rejecting that (`AclIsAcrError`,
+from the ACR's `rel="type"` `acp#AccessControlResource` link) keeps it from
+saying `"wac"`. Control, recorded: stripping that link from the retried GET
+response turned the GET case red (returned `"wac"`); the HEAD case stayed green.
+A solid-client upgrade must keep both green.
+
 ## A 2xx write proves the write, not the access rule
 
 `accessUnverified` is a `PodError` kind of its own and deliberately distinct

@@ -18,6 +18,7 @@ type Reply = { status: number; headers?: Record<string, string>; body?: string }
 /** Keyed by "METHOD url". `put` replaces state, so later tasks can add writes. */
 class FakePod {
   readonly state = new Map<string, Reply>();
+  readonly queue = new Map<string, Reply[]>();
   readonly calls: { method: string; url: string }[] = [];
 
   /** First recorded answer per method+url wins: the state before any write. */
@@ -26,6 +27,13 @@ class FakePod {
       const key = `${request.method} ${request.url}`;
       if (!this.state.has(key)) this.state.set(key, response);
     }
+    return this;
+  }
+
+  /** The next request for method+url gets `reply`; later ones fall back to state. */
+  once(method: string, url: string, reply: Reply): this {
+    const key = `${method} ${url}`;
+    this.queue.set(key, [...(this.queue.get(key) ?? []), reply]);
     return this;
   }
 
@@ -38,7 +46,7 @@ class FakePod {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
     this.calls.push({ method, url });
-    const reply = this.state.get(`${method} ${url}`);
+    const reply = this.queue.get(`${method} ${url}`)?.shift() ?? this.state.get(`${method} ${url}`);
     if (reply === "network") throw new TypeError("fetch failed");
     if (!reply) return new Response(null, { status: 404 });
     const bodiless = method === "HEAD" || reply.status === 204 || !reply.body;
@@ -120,6 +128,21 @@ describe("detectMechanism", () => {
     expect(r.error.expected).toContain("access control resource");
     expect(r.error.found.length).toBeGreaterThan(0);
   });
+
+  it.each(["HEAD", "GET"])(
+    "is an error, never 'wac', when the ACR %s fails once and then answers as recorded",
+    async (method) => {
+      // The ACP read fails, the WAC fall-through then reads a GOOD ACR as an ACL.
+      const pod = essPod().once(method, ESS_ACR, { status: 500 });
+      const r = await detectMechanism(ESS_ROOT, pod.fetch);
+
+      expect(r.ok).toBe(false);
+      if (r.ok) return;
+      expect(r.error.kind).toBe("accessUnverified");
+      // The injected failure was actually served, not left in the queue.
+      expect(pod.queue.get(`${method} ${ESS_ACR}`)).toEqual([]);
+    },
+  );
 
   it("is an error when neither an ACL nor an ACR is readable", async () => {
     const bare = new FakePod().put("HEAD", WAC_URL, { status: 200, headers: { "content-type": "text/turtle" } });
