@@ -162,6 +162,7 @@ export function useTripSave({ session, podRoot, initial, values }: TripSaveSeed)
     initial === undefined ? null : { url: tripUrl(podRoot, initial.trip.slug), etag: initial.etag },
   );
   const [storedStatus, setStoredStatus] = useState<Status>(initial?.trip.status ?? "draft");
+  const [unfinished, setUnfinished] = useState(false);
   const [saved, setSaved] = useState<Trip | null>(null);
   const [outcome, setOutcome] = useState<TripSaveOutcome | null>(null);
   const [saving, setSaving] = useState(false);
@@ -227,7 +228,7 @@ export function useTripSave({ session, podRoot, initial, values }: TripSaveSeed)
     };
 
     const webId = session.info.webId;
-    const changingStatus = etag !== undefined && trip.status !== storedStatus;
+    const changingStatus = etag !== undefined && (unfinished || trip.status !== storedStatus);
     if (changingStatus && !webId) {
       setOutcome({ tone: "problem", text: "Sign in again: your WebID is unknown." });
       return;
@@ -268,12 +269,13 @@ export function useTripSave({ session, podRoot, initial, values }: TripSaveSeed)
 
     // The resource exists from the moment step "trip" succeeds, whatever
     // happened after it — so the next save is an update, with its ETag.
+    const step = report.failed?.step;
+    const unfinishedNow = changingStatus && (step === "acl" || step === "diary");
     if (report.completed.includes("trip")) {
       setTarget({ url: report.tripUrl, etag: report.etag ?? null });
-      // An unfinished acl/diary keeps the old status, so a retry re-publishes.
-      if (report.failed?.step !== "acl" && report.failed?.step !== "diary") {
-        setStoredStatus(trip.status);
-      }
+      // After an unfinished acl/diary the next save publishes/unpublishes again.
+      setUnfinished(unfinishedNow);
+      if (!unfinishedNow) setStoredStatus(trip.status);
       setSaved(trip);
     }
     setOutcome(message());

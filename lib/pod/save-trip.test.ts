@@ -529,9 +529,9 @@ describe("saveTrip — create, ACL-at-creation", () => {
 
   it("a create colliding with an existing trip of the OTHER status never touches the container ACL", async () => {
     const saveTrip = await loadSave();
-    // The slug already belongs to a trip — an existing DRAFT, say — so a
-    // colliding "published" create must not flip its container to public-read
-    // on the way to discovering the collision. Scripted exactly like a real
+    // The slug already belongs to a trip — an existing PUBLISHED one, say — so a
+    // colliding create must not rewrite its container ACL on the way to
+    // discovering the collision. (Creates are always drafts now.) Scripted exactly like a real
     // Pod's own If-None-Match: * 412 on the trip.ttl PUT (failTripPut), which
     // stays the authoritative signal; existingTrip only removes the ACL call
     // that used to run unconditionally before it (fix round 1).

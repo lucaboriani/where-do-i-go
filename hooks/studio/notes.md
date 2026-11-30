@@ -1512,3 +1512,5 @@ silently dropping one is a worse surprise than a shown error.
 `initial` trip is never re-read. After an `acl`/`diary` failure the trip is written but its
 visibility is not, so `storedStatus` stays put: the next save is again a status change and
 re-runs publish/unpublish, which is idempotent, with the new ETag.
+
+After an unfinished publish (`acl`/`diary`) an `unfinished` flag routes the next save through publish/unpublish by the form's status, even back to the old one, until one completes: a plain save would leave granted documents public.

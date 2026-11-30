@@ -440,3 +440,77 @@ describe("useTripSave — a status change never goes through a bare saveTrip", (
     expect(result.current.target?.etag).toBe('"p1"');
   });
 });
+
+describe("useTripSave — after an unfinished publish, the next save finishes it", () => {
+  const unfinished = (step: "acl" | "diary") =>
+    publishReport({
+      completed: step === "acl" ? ["trip"] : ["trip", "acl"],
+      failed: { step, error: { kind: "http", url: `${POD}x`, status: 500 } },
+      recovery: "retry",
+      etag: '"p1"',
+    });
+
+  it("publish fails at acl, form switched back to draft: save calls unpublishTrip, never saveTrip", async () => {
+    publishTripMock.mockResolvedValue(unfinished("acl"));
+    unpublishTripMock.mockResolvedValue(publishReport({ etag: '"p2"' }));
+    const { result, rerender, props } = await mount({
+      initial: { trip: trip({ status: "draft" }), etag: '"v1"' },
+      values: values({ status: "published" }),
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+
+    rerender({ ...props, values: values({ status: "draft" }) });
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(unpublishTripMock).toHaveBeenCalledTimes(1);
+    expect(unpublishTripMock.mock.calls[0][0]).toMatchObject({ etag: '"p1"' });
+    expect(saveTripMock, "a bare PUT would leave the granted documents public").not.toHaveBeenCalled();
+  });
+
+  it("publish fails at diary, form unchanged: save calls publishTrip again", async () => {
+    publishTripMock.mockResolvedValueOnce(unfinished("diary"));
+    publishTripMock.mockResolvedValueOnce(publishReport({ etag: '"p2"' }));
+    const { result } = await mount({
+      initial: { trip: trip({ status: "draft" }), etag: '"v1"' },
+      values: values({ status: "published" }),
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(publishTripMock).toHaveBeenCalledTimes(2);
+    expect(publishTripMock.mock.calls[1][0]).toMatchObject({ etag: '"p1"' });
+    expect(saveTripMock).not.toHaveBeenCalled();
+  });
+
+  it("once the retry completes, an unchanged-status save goes back to saveTrip", async () => {
+    publishTripMock.mockResolvedValueOnce(unfinished("diary"));
+    publishTripMock.mockResolvedValueOnce(publishReport({ etag: '"p2"' }));
+    saveTripMock.mockResolvedValue(report({ etag: '"v9"' }));
+    const { result } = await mount({
+      initial: { trip: trip({ status: "draft" }), etag: '"v1"' },
+      values: values({ status: "published" }),
+    });
+    for (let i = 0; i < 2; i++) {
+      await act(async () => {
+        await result.current.save();
+      });
+    }
+    expect(saveTripMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(publishTripMock).toHaveBeenCalledTimes(2);
+    expect(saveTripMock).toHaveBeenCalledTimes(1);
+    expect(saveTripMock.mock.calls[0][0]).toMatchObject({ etag: '"p2"', storedStatus: "published" });
+  });
+});
