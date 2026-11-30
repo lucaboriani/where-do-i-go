@@ -36,21 +36,23 @@ and re-reading — and either is a behaviour change with its own test.
 
 ## Why the container path is not a mechanism branch
 
-Recorded here because the split of `setContainerAccess` into three steps invites
-the question a fourth time. Decision 19 is settled: **access control goes
-through one interface and never branches on mechanism.** The steps divide the
-write sequence — which ACL to edit and under which precondition, what the rules
-are, and the PUT — and the only branch in the module is on the resource kind,
-document versus container, which is a property of LDP rather than of a server.
+Decision 19 ("never branch on mechanism") was reversed for containers by
+`docs/decisions.md` §40. What survives is the rule about **evidence**:
+`detectMechanism` answers `"acp"` or `"wac"` only on positive evidence and
+otherwise returns `accessUnverified`. It is not wired into the write paths yet.
 
-The trap that makes it a decision rather than a preference: ESS advertises
-`Link: <https://authorization.inrupt.com/{id}>; rel="acl"`, a separate
-authorization host and not a sibling `.acl`, and that resource carries both
-`acp#` and `auth/acl#` vocabulary because ACP reuses `acl:` mode IRIs. Sniffing
-the link relation reports "WAC" for an ACP server. `hasAccessibleAcl` is that
-sniff — it is `typeof aclUrl === "string"` — which is why it appears in
-`resolveContainerAcl` only as the type guard the library needs for `aclUrl` to
-be a string, and never as evidence on its own.
+- `"acp"`: `getResourceInfoWithAcr` read the ACR (`hasAccessibleAcr`).
+- `"wac"`: `hasResourceAcl`, or `hasFallbackAcl && hasAccessibleAcl`, as
+  `resolveContainerAcl` decides.
+- Neither, or a throw: an error, never a default. An ACR that answers 403/500
+  or fails the network is not a WAC server.
+
+The trap: ESS advertises `Link: <https://authorization.inrupt.com/{id}>;
+rel="acl"`, a separate host that carries both `acp#` and `auth/acl#`
+vocabulary. Sniffing the link relation reports WAC for an ACP server;
+`hasAccessibleAcl` is that sniff (`typeof aclUrl === "string"`), so it is only
+the type guard in `resolveContainerAcl`, never evidence. For the same reason
+`isAcpControlled` is not used: it swallows ACR read failures into `false`.
 
 ## A 2xx write proves the write, not the access rule
 
@@ -774,7 +776,8 @@ writes took effect.
 
 ## Document versus container is the only branch, and never the server
 
-There is one branch in this file and it is on the **resource kind**. A document
+The branch on **resource kind** is the structural one; the mechanism is detected
+separately (`#why-the-container-path-is-not-a-mechanism-branch`). A document
 and a container need different things said about them — §5: "Containers carry
 the default; individual draft resources override it" — and that is a property of
 LDP, true on WAC and ACP alike.
@@ -1066,3 +1069,10 @@ entirely when it is already there, falling through to the same `trip.ttl` PUT
 precondition is still the authoritative guard — this only removes the ACL
 side effect that ran before it could fire. Mirrors `ensureContainer`'s own
 "any non-ok HEAD reads as absent" rule, so it costs no new failure mode.
+
+## Why the access tests fake fetch
+
+The request sequence of `getResourceInfoWithAcr` is a property of @inrupt/solid-client, not of this
+project. `access.acp.test.ts` therefore keeps a stateful `FakePod` behind the injected `fetch`,
+seeded from `test/fixtures/ess/*.json`, rather than MSW handlers that encode that sequence. See
+`access.test.ts` header for the three properties asserted.

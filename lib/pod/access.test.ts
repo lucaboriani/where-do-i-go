@@ -99,7 +99,10 @@ const CALLS: [name: string, call: (fetch: typeof globalThis.fetch) => Promise<Re
   // are held to applies to it too. Left out of this list it was exported with no
   // test at all.
   ["createContainer", (fetch) => createContainer(CONTAINER, { fetch, webId: WEBID })],
+  // setInheritedPublicRead joins CALLS when Task 5 exports it; see the todo below.
 ];
+
+it.todo("setInheritedPublicRead is in CALLS: yesMan must yield accessUnverified (Task 5 exports it)");
 
 async function settle<T>(promise: Promise<T>): Promise<{ returned?: T; threw?: unknown }> {
   try {

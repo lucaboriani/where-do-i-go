@@ -4,15 +4,15 @@
  * ./notes.md#accessts-is-the-only-module-that-touches-access-control
  */
 
-// DO NOT DETECT THE MECHANISM AND BRANCH ON IT (decisions §19). The one branch
-// here is on the resource kind, and the container path REFUSES rather than
-// guesses. ./notes.md#document-versus-container-is-the-only-branch-and-never-the-server
+// DETECT THE MECHANISM ONLY ON POSITIVE EVIDENCE, NEVER BY SNIFFING rel="acl" (decisions §40).
+// ./notes.md#why-the-container-path-is-not-a-mechanism-branch
 
 // Every method verifies the RESULT rather than the status code, and NEITHER
 // KIND OF EVIDENCE IS PROOF OF ENFORCEMENT: the only proof is a request from
 // the context that should be denied, which this module cannot make.
 // ./notes.md#two-kinds-of-evidence-and-neither-is-proof-of-enforcement
 import {
+  acp_ess_2 as acp,
   createAclFromFallbackAcl,
   FetchError,
   getAgentResourceAccessAll,
@@ -163,6 +163,35 @@ function serverPublicAccess(
 ): { read: boolean; append: boolean; write: boolean } | undefined {
   const effective = getEffectiveAccess(resource);
   return "public" in effective ? effective.public : undefined;
+}
+
+/**
+ * "acp" only when the access control resource was read; "wac" only when a WAC ACL
+ * was read; anything else is an error, never a guess. Call it on a target that exists.
+ * ./notes.md#why-the-container-path-is-not-a-mechanism-branch
+ */
+export async function detectMechanism(
+  url: string,
+  fetch: PodFetch,
+): Promise<Result<"wac" | "acp">> {
+  try {
+    if (acp.hasAccessibleAcr(await acp.getResourceInfoWithAcr(url, { fetch }))) return ok("acp");
+  } catch {
+    // An unreadable ACR is not evidence of WAC; fall through to the WAC check.
+  }
+  try {
+    const info = await getResourceInfoWithAcl(url, { fetch });
+    if (hasResourceAcl(info) || (hasFallbackAcl(info) && hasAccessibleAcl(info))) return ok("wac");
+  } catch {
+    // Same: no evidence either way.
+  }
+  return err(
+    unverified(
+      url,
+      "a readable WAC ACL or ACP access control resource",
+      "neither could be read, so the access mechanism is unknown",
+    ),
+  );
 }
 
 /* ------------------------------------------------------- containers, created */
