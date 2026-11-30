@@ -7,7 +7,7 @@
 // 2. set its ACL           — public-read if published, owner-only if draft
 // 3. rewrite `entries.ttl` — insert the row, recompute the derived values
 // 4. call the revalidation hook so the public site drops its cache
-import { makePrivate, makePublic } from "./access";
+import { makePrivate, makePublic, setInheritedPublicRead } from "./access";
 import { documentUrlOf, serialiseEntry } from "./entry-model";
 import {
   computeIndexFromRows,
@@ -177,6 +177,16 @@ async function writeIndex(
   const others = rows.filter((r) => r.slug !== entry.slug && r.entryResource !== entry.iri);
   const next = entry.status === "published" ? [...others, rowOfEntry(entry)] : others;
 
+  // Creating entries.ttl needs the trip's status for its own public read, and
+  // without it the index would be created private: refuse rather than guess.
+  if ("create" in precondition && (opts.tripStatus === undefined || !opts.webId)) {
+    return err({
+      kind: "shape",
+      url: opts.indexUrl,
+      issues: ["creating entries.ttl needs tripStatus and webId to set its public read"],
+    });
+  }
+
   const body = await serialiseIndex(
     opts.indexUrl,
     opts.tripIri,
@@ -187,7 +197,13 @@ async function writeIndex(
   );
 
   const written = await putGuarded(opts.fetch, opts.indexUrl, body, precondition);
-  return written.ok ? ok(null) : err(written.error);
+  if (!written.ok) return err(written.error);
+  if (!("create" in precondition)) return ok(null);
+  const granted = await setInheritedPublicRead(opts.indexUrl, opts.tripStatus === "published", {
+    fetch: opts.fetch,
+    webId: opts.webId as string,
+  });
+  return granted.ok ? ok(null) : err(granted.error);
 }
 
 /**

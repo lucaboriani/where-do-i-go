@@ -63,11 +63,18 @@ import type { Status, Trip } from "@/lib/pod/schema";
 
 /* -------------------------------------------------- mock: lib/pod/access.ts */
 
-const { sequence, containerCalls, accessCalls, accessOutcome } = vi.hoisted(() => ({
+const { sequence, containerCalls, accessCalls, inheritedCalls, accessOutcome } = vi.hoisted(() => ({
   sequence: [] as string[],
   containerCalls: [] as { url: string; publicChildren?: boolean }[],
   accessCalls: [] as { op: string; url: string }[],
-  accessOutcome: { containerFailure: null as { kind: string } | null },
+  inheritedCalls: [] as { url: string; read: boolean; webId?: string }[],
+  accessOutcome: {
+    containerFailure: null as { kind: string } | null,
+    /** Simulates ACP: a container grant reports `inherits: false`. */
+    acp: false,
+    /** URLs whose setInheritedPublicRead fails. */
+    inheritedFailUrls: [] as string[],
+  },
 }));
 
 vi.mock("@/lib/pod/access", () => {
@@ -89,6 +96,11 @@ vi.mock("@/lib/pod/access", () => {
     inheritsVerifiedBy: "notApplicable",
     verifiedBy: "rules",
   });
+  // Containers report what access.ts would: inherited on WAC, not on ACP.
+  const stateFor = (url: string, read: boolean): AccessState =>
+    url.endsWith("/")
+      ? { ...docState(url, read), inherits: read && !accessOutcome.acp }
+      : docState(url, read);
 
   return {
     createContainer: async (url: string, opts: { publicChildren?: boolean }) => {
@@ -102,12 +114,24 @@ vi.mock("@/lib/pod/access", () => {
     makePublic: async (url: string) => {
       sequence.push(`makePublic ${url}`);
       accessCalls.push({ op: "makePublic", url });
-      return { ok: true as const, value: docState(url, true) };
+      return { ok: true as const, value: stateFor(url, true) };
+    },
+    setInheritedPublicRead: async (
+      url: string,
+      read: boolean,
+      opts: { webId?: string },
+    ) => {
+      sequence.push(`inherited ${read} ${url}`);
+      inheritedCalls.push({ url, read, webId: opts?.webId });
+      if (accessOutcome.inheritedFailUrls.includes(url)) {
+        return { ok: false as const, error: { kind: "http" as const, url, status: 500 } };
+      }
+      return { ok: true as const, value: { url, governedBy: "container" as const } };
     },
     makePrivate: async (url: string) => {
       sequence.push(`makePrivate ${url}`);
       accessCalls.push({ op: "makePrivate", url });
-      return { ok: true as const, value: docState(url, false) };
+      return { ok: true as const, value: stateFor(url, false) };
     },
   };
 });
@@ -116,7 +140,10 @@ afterEach(() => {
   sequence.length = 0;
   containerCalls.length = 0;
   accessCalls.length = 0;
+  inheritedCalls.length = 0;
   accessOutcome.containerFailure = null;
+  accessOutcome.acp = false;
+  accessOutcome.inheritedFailUrls = [];
 });
 
 /* ------------------------------------------------------------------ fixture */
@@ -807,6 +834,86 @@ describe("publishTrip — also restores each indexed entry's own ACL (§20)", ()
         { op: "makePublic", url: ENTRY_ONE_URL },
       ]),
     );
+  });
+});
+
+/* ====================== Task 6: grant what WAC inherits, on ACP the own way */
+
+describe("publishStatus — per-document grants on trip.ttl and entries.ttl, in step acl", () => {
+  const run = async (publish: boolean, over: Partial<PublishTripOptions> = {}) => {
+    const fn = publish ? await loadPublish() : await loadUnpublish();
+    const pod = podFake({ diaryTrips: publish ? [OTHER_TRIP_IRI] : [`${TRIP_URL}#it`, OTHER_TRIP_IRI] });
+    const report = await fn({
+      fetch: recordingFetch([]),
+      trip: baseTrip(publish ? "draft" : "published"),
+      podRoot: POD_ROOT,
+      etag: '"trip-v3"',
+      webId: WEBID,
+      now: () => NOW,
+      ...over,
+    });
+    return { report, pod };
+  };
+  const grants = (read: boolean) => [
+    { url: TRIP_URL, read, webId: WEBID },
+    { url: TRIP_INDEX_URL, read, webId: WEBID },
+  ];
+
+  it("publishTrip grants trip.ttl and entries.ttl read:true in \"acl\"", async () => {
+    const { report } = await run(true);
+    expect(report.failed).toBeUndefined();
+    expect(report.completed).toContain("acl");
+    expect(inheritedCalls).toEqual(expect.arrayContaining(grants(true)));
+    expect(inheritedCalls).toHaveLength(2);
+  });
+
+  it("unpublishTrip revokes trip.ttl and entries.ttl with read:false", async () => {
+    const { report } = await run(false);
+    expect(report.failed).toBeUndefined();
+    expect(inheritedCalls).toEqual(expect.arrayContaining(grants(false)));
+    expect(inheritedCalls).toHaveLength(2);
+  });
+
+  it.each([TRIP_URL, TRIP_INDEX_URL])(
+    "a failed grant on %s stops at \"acl\": no diary write, \"acl\" not completed",
+    async (failing) => {
+      accessOutcome.inheritedFailUrls = [failing];
+      const { report, pod } = await run(true);
+      expect(report.failed?.step).toBe("acl");
+      expect(report.failed?.error).toMatchObject({ kind: "http", url: failing, status: 500 });
+      expect(report.completed).not.toContain("acl");
+      expect(report.completed).not.toContain("diary");
+      expect(pod.of("PUT", DIARY_URL)).toEqual([]);
+    },
+  );
+
+  it("publishTrip without a webId fails at trip or acl with a PodError, and writes no access", async () => {
+    // ACP needs the owner's WebID to write a policy; a late failure is the bug.
+    const { report } = await run(true, { webId: undefined });
+    expect(report.failed).toBeDefined();
+    expect(["trip", "acl"]).toContain(report.failed?.step);
+    expect(report.failed?.error.kind).toBeTypeOf("string");
+    expect(report.completed).not.toContain("diary");
+    expect(accessCalls).toEqual([]);
+    expect(inheritedCalls).toEqual([]);
+  });
+});
+
+describe("reconcile — reports inherits as access.ts returned it", () => {
+  it("reports inherits:false for a container access.ts says does not inherit (ACP)", async () => {
+    accessOutcome.acp = true;
+    const reconcile = await loadReconcile();
+
+    const r = await reconcile({
+      fetch: recordingFetch([]),
+      resource: TRIP_CONTAINER,
+      status: "published",
+      webId: WEBID,
+    });
+
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.inherits).toBe(false);
   });
 });
 

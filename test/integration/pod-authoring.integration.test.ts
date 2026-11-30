@@ -174,10 +174,8 @@ describe("saveTrip -> saveEntry -> publishTrip: a published entry becomes public
     const created = await saveTrip({ fetch: ownerFetch, trip: baseTrip(), podRoot: POD, webId, now: () => NOW });
     expect(created.failed, created.failed && renderError(created.failed.error)).toBeUndefined();
 
-    // Not passing tripStatus: Task 2.2's guard is threaded by its callers in
-    // Stage 3/4 (task-2-brief.md, Task 2.5), so this integration proof is
-    // about the ACL mechanics rather than the guard, which save-entry.test.ts
-    // already covers against a mocked Pod.
+    // "published" only to get past the draft-trip guard (save-entry.test.ts covers
+    // it): this proof is about ACL mechanics, and creating entries.ttl needs a status.
     const entrySaved = await saveEntry({
       fetch: ownerFetch,
       entry: publishedEntry(),
@@ -185,6 +183,7 @@ describe("saveTrip -> saveEntry -> publishTrip: a published entry becomes public
       indexUrl: tripIndexUrl(POD, SLUG),
       tripIri: baseTrip().iri,
       tripSlug: SLUG,
+      tripStatus: "published",
       revalidate: () => {},
       webId,
       now: () => NOW,

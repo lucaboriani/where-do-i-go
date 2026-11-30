@@ -6,7 +6,7 @@
  */
 import { DataFactory, Writer } from "n3";
 import { DCTERMS, DY, DY_CLASS, NS, RDF, SCHEMA_VERSION } from "@/lib/vocab";
-import { initialiseContainers } from "./access";
+import { initialiseContainers, setInheritedPublicRead } from "./access";
 import { dt, int, text } from "./literals";
 import { diaryUrl } from "./read";
 import type { PodFetch } from "./rdf";
@@ -75,5 +75,9 @@ export async function ensurePodInitialised(
   const stamp = (opts.now ?? nowIso)();
   const url = diaryUrl(containers.value.podRoot);
   const body = await serialiseDiary(url, opts.webId, stamp);
-  return createIfAbsent(opts.fetch, url, body);
+  const created = await createIfAbsent(opts.fetch, url, body);
+  if (!created.ok) return created;
+  // Also on a 412: a diary made before this grant existed still needs it.
+  const granted = await setInheritedPublicRead(url, true, { fetch: opts.fetch, webId: opts.webId });
+  return granted.ok ? ok(undefined) : err(granted.error);
 }
