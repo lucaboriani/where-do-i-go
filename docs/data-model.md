@@ -249,9 +249,10 @@ adding it, the boundary has been broken.
 
 **But the index is not the only channel.** Phase 0 showed that a publicly readable `entries/`
 container can be enumerated by anyone, and `ldp:contains` names every draft resource. Draft
-*content* stays protected by its ACL on both WAC and ACP; draft *existence and slug* do not, and
-slugs are derived from titles. The index guarantee is real but narrower than it sounds: it
-prevents the public site from leaking a draft, not the Pod from doing so.
+*content* stays protected by its own access rules, but a listable container would leak draft
+*existence and slug*, and slugs are derived from titles. The index guarantee is narrower than
+it sounds: it keeps the public site from leaking a draft, not the Pod. Closing the listing does
+that, and it is closed on both mechanisms:
 
 On WAC the fix is to grant the public `acl:default` on the container **without**
 `acl:accessTo` — children stay readable, the listing closes, the authenticated studio still
