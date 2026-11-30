@@ -594,4 +594,59 @@ describe("useTripSave — after an unfinished publish, the next save finishes it
     expect(saveTripMock).toHaveBeenCalledTimes(1);
     expect(saveTripMock.mock.calls[0][0]).toMatchObject({ etag: '"p2"', storedStatus: "published" });
   });
+
+  it("unpublish revokes, then trip.ttl fails, form switched back to published: save calls publishTrip, never saveTrip", async () => {
+    // The revoke landed but trip.ttl did not — still a part-way unpublish.
+    unpublishTripMock.mockResolvedValue(
+      publishReport({
+        completed: ["acl"],
+        failed: { step: "trip", error: { kind: "http", url: `${POD}x`, status: 500 } },
+        recovery: "retry",
+        etag: undefined,
+      }),
+    );
+    publishTripMock.mockResolvedValue(publishReport({ etag: '"p2"' }));
+    saveTripMock.mockResolvedValue(report({ etag: '"v9"' }));
+    const { result, rerender, props } = await mount({
+      initial: { trip: trip({ status: "published" }), etag: '"v1"' },
+      values: values({ status: "draft" }),
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(unpublishTripMock).toHaveBeenCalledTimes(1);
+
+    rerender({ ...props, values: values({ status: "published" }) });
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(saveTripMock, "a bare PUT would leave the revoked documents private").not.toHaveBeenCalled();
+    expect(publishTripMock).toHaveBeenCalledTimes(1);
+    expect(publishTripMock.mock.calls[0][0]).toMatchObject({ etag: '"v1"' });
+  });
+
+  it("unpublish: acl failure with recovery refetch is the ordinary unfinished message, not 'reload'", async () => {
+    // The trip.ttl ETag was never sent, so nothing changed on the Pod to reload for.
+    unpublishTripMock.mockResolvedValue(
+      publishReport({
+        completed: [],
+        failed: { step: "acl", error: { kind: "http", url: `${POD}x`, status: 412 } },
+        recovery: "refetch",
+        etag: undefined,
+      }),
+    );
+    const { result } = await mount({
+      initial: { trip: trip({ status: "published" }), etag: '"v1"' },
+      values: values({ status: "draft" }),
+    });
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(result.current.outcome?.tone).toBe("problem");
+    expect(result.current.outcome?.text).toMatch(/unpublishing did not finish/i);
+    expect(result.current.outcome?.text).not.toMatch(/changed on your Pod|reload/i);
+  });
 });

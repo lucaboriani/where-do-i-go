@@ -134,7 +134,7 @@ function announcePublish(report: PublishTripReport, status: Status): TripSaveOut
   // Unpublish revokes first, so a failure at any step may leave it part-way.
   const unpublishing = status === "draft" && failure.step !== "revalidate";
   if (unpublishing && (failure.step !== "trip" || report.completed.includes("acl"))) {
-    if (report.recovery === "refetch") {
+    if (failure.step === "trip" && report.recovery === "refetch") {
       return {
         tone: "problem",
         text:
@@ -290,8 +290,10 @@ export function useTripSave({ session, podRoot, initial, values }: TripSaveSeed)
     // The resource exists from the moment step "trip" succeeds, whatever
     // happened after it — so the next save is an update, with its ETag.
     const step = report.failed?.step;
-    const unfinishedNow = changingStatus && (step === "acl" || step === "diary");
-    // An unfinished acl/diary routes the next save through publish/unpublish, even with trip.ttl unwritten.
+    const completed: readonly string[] = report.completed;
+    const revokedOnly = step === "trip" && completed.includes("acl");
+    const unfinishedNow = changingStatus && (step === "acl" || step === "diary" || revokedOnly);
+    // A part-way status change routes the next save through publish/unpublish, even with trip.ttl unwritten.
     if (unfinishedNow) setUnfinished(true);
     if (report.completed.includes("trip")) {
       setTarget({ url: report.tripUrl, etag: report.etag ?? null });
