@@ -1,0 +1,190 @@
+[
+  {
+    "request": {
+      "method": "HEAD",
+      "url": "https://storage.inrupt.com/POD-ID/where-i-go-acp-capture-SCRATCH/doc.ttl"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "accept-patch": "application/sparql-update",
+        "accept-post": "application/n-triples,text/turtle,*/*,application/ld+json",
+        "accept-put": "text/rdf+n3,application/n-triples,application/n-quads,application/ld+json,application/trig,text/turtle,*/*,application/rdf+json,application/rdf+xml",
+        "allow": "GET,HEAD,OPTIONS,PATCH,PUT,DELETE",
+        "cache-control": "must-revalidate, no-transform, max-age=0, private",
+        "connection": "close",
+        "content-type": "text/turtle",
+        "etag": "\"a8cc96d5e6b700e819ec3b2f08b7e4278d64840bc059276a6086f78ae7486d87\"",
+        "last-modified": "Mon, 30 Nov 2026 10:34:21 GMT",
+        "link": "<http://www.w3.org/ns/ldp#Resource>; rel=\"type\", <http://www.w3.org/ns/ldp#RDFSource>; rel=\"type\", </POD-ID/>; rel=\"http://www.w3.org/ns/pim/space#storage\", <https://authorization.inrupt.com/ACR-ID-2>; rel=\"acl\"",
+        "strict-transport-security": "max-age=31536000; includeSubDomains",
+        "vary": "Origin,Accept",
+        "wac-allow": "user=\"read control write\""
+      },
+      "body": ""
+    }
+  },
+  {
+    "request": {
+      "method": "HEAD",
+      "url": "https://authorization.inrupt.com/ACR-ID-2"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "connection": "close",
+        "content-type": "application/ld+json",
+        "link": "<http://www.w3.org/ns/solid/acp#AccessControlResource>; rel=\"type\", <http://www.w3.org/ns/auth/acl#Read>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/auth/acl#Write>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/auth/acl#Append>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/solid/acp#agent>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#client>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#issuer>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#vc>; rel=\"http://www.w3.org/ns/solid/acp#attribute\"",
+        "strict-transport-security": "max-age=31536000; includeSubDomains"
+      },
+      "body": ""
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://authorization.inrupt.com/ACR-ID-2"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "connection": "keep-alive",
+        "content-type": "text/turtle;charset=UTF-8",
+        "link": "<http://www.w3.org/ns/solid/acp#AccessControlResource>; rel=\"type\", <http://www.w3.org/ns/auth/acl#Read>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/auth/acl#Write>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/auth/acl#Append>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/solid/acp#agent>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#client>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#issuer>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#vc>; rel=\"http://www.w3.org/ns/solid/acp#attribute\"",
+        "strict-transport-security": "max-age=31536000; includeSubDomains",
+        "transfer-encoding": "chunked"
+      },
+      "body": "<https://authorization.inrupt.com/ACR-ID-2>\n        a       <http://www.w3.org/ns/solid/acp#AccessControlResource>;\n        <http://www.w3.org/ns/solid/acp#accessControl>\n                <https://authorization.inrupt.com/ACR-ID#POLICY-ID> .\n"
+    }
+  },
+  {
+    "request": {
+      "method": "PATCH",
+      "url": "https://authorization.inrupt.com/ACR-ID-2"
+    },
+    "response": {
+      "status": 204,
+      "headers": {
+        "connection": "keep-alive",
+        "strict-transport-security": "max-age=31536000; includeSubDomains"
+      },
+      "body": ""
+    }
+  },
+  {
+    "request": {
+      "method": "HEAD",
+      "url": "https://storage.inrupt.com/POD-ID/where-i-go-acp-capture-SCRATCH/doc.ttl"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "accept-patch": "application/sparql-update",
+        "accept-post": "application/n-triples,application/ld+json,*/*,text/turtle",
+        "accept-put": "application/trig,application/ld+json,application/n-quads,application/n-triples,text/rdf+n3,application/rdf+xml,application/rdf+json,*/*,text/turtle",
+        "allow": "GET,HEAD,OPTIONS,PATCH,PUT,DELETE",
+        "cache-control": "must-revalidate, no-transform, max-age=0, private",
+        "connection": "close",
+        "content-type": "text/turtle",
+        "etag": "\"a8cc96d5e6b700e819ec3b2f08b7e4278d64840bc059276a6086f78ae7486d87\"",
+        "last-modified": "Mon, 30 Nov 2026 10:34:21 GMT",
+        "link": "<http://www.w3.org/ns/ldp#RDFSource>; rel=\"type\", <http://www.w3.org/ns/ldp#Resource>; rel=\"type\", </POD-ID/>; rel=\"http://www.w3.org/ns/pim/space#storage\", <https://authorization.inrupt.com/ACR-ID-2>; rel=\"acl\"",
+        "strict-transport-security": "max-age=31536000; includeSubDomains",
+        "vary": "Origin,Accept",
+        "wac-allow": "user=\"read control write\""
+      },
+      "body": ""
+    }
+  },
+  {
+    "request": {
+      "method": "HEAD",
+      "url": "https://authorization.inrupt.com/ACR-ID-2"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "connection": "close",
+        "content-type": "application/ld+json",
+        "link": "<http://www.w3.org/ns/solid/acp#AccessControlResource>; rel=\"type\", <http://www.w3.org/ns/auth/acl#Read>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/auth/acl#Write>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/auth/acl#Append>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/solid/acp#agent>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#client>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#issuer>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#vc>; rel=\"http://www.w3.org/ns/solid/acp#attribute\"",
+        "strict-transport-security": "max-age=31536000; includeSubDomains"
+      },
+      "body": ""
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://authorization.inrupt.com/ACR-ID-2"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "connection": "keep-alive",
+        "content-type": "text/turtle;charset=UTF-8",
+        "link": "<http://www.w3.org/ns/solid/acp#AccessControlResource>; rel=\"type\", <http://www.w3.org/ns/auth/acl#Read>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/auth/acl#Write>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/auth/acl#Append>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/solid/acp#agent>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#client>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#issuer>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#vc>; rel=\"http://www.w3.org/ns/solid/acp#attribute\"",
+        "strict-transport-security": "max-age=31536000; includeSubDomains",
+        "transfer-encoding": "chunked"
+      },
+      "body": "<https://authorization.inrupt.com/ACR-ID-2>\n        a       <http://www.w3.org/ns/solid/acp#AccessControlResource>;\n        <http://www.w3.org/ns/solid/acp#accessControl>\n                <https://authorization.inrupt.com/ACR-ID-2#defaultAccessControl> , <https://authorization.inrupt.com/ACR-ID#POLICY-ID> .\n\n<https://authorization.inrupt.com/ACR-ID-2#defaultAccessControlAgentMatcherReadPolicy>\n        a       <http://www.w3.org/ns/solid/acp#Policy>;\n        <http://www.w3.org/ns/solid/acp#allow>\n                <http://www.w3.org/ns/auth/acl#Read>;\n        <http://www.w3.org/ns/solid/acp#anyOf>\n                <https://authorization.inrupt.com/ACR-ID-2#defaultAccessControlAgentMatcherReadPolicyMatcher> .\n\n<https://authorization.inrupt.com/ACR-ID-2#defaultAccessControlAgentMatcherReadPolicyMatcher>\n        a       <http://www.w3.org/ns/solid/acp#Matcher>;\n        <http://www.w3.org/ns/solid/acp#agent>\n                <http://www.w3.org/ns/solid/acp#PublicAgent> .\n\n<https://authorization.inrupt.com/ACR-ID-2#defaultAccessControl>\n        a       <http://www.w3.org/ns/solid/acp#AccessControl>;\n        <http://www.w3.org/ns/solid/acp#apply>\n                <https://authorization.inrupt.com/ACR-ID-2#defaultAccessControlAgentMatcherReadPolicy> .\n"
+    }
+  },
+  {
+    "request": {
+      "method": "HEAD",
+      "url": "https://storage.inrupt.com/POD-ID/where-i-go-acp-capture-SCRATCH/doc.ttl"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "accept-patch": "application/sparql-update",
+        "accept-post": "application/ld+json,application/n-triples,text/turtle,*/*",
+        "accept-put": "application/rdf+json,application/rdf+xml,text/rdf+n3,application/n-triples,application/n-quads,application/ld+json,application/trig,text/turtle,*/*",
+        "allow": "GET,HEAD,OPTIONS,PATCH,PUT,DELETE",
+        "cache-control": "must-revalidate, no-transform, max-age=0, private",
+        "connection": "close",
+        "content-type": "text/turtle",
+        "etag": "\"a8cc96d5e6b700e819ec3b2f08b7e4278d64840bc059276a6086f78ae7486d87\"",
+        "last-modified": "Mon, 30 Nov 2026 10:34:21 GMT",
+        "link": "<http://www.w3.org/ns/ldp#Resource>; rel=\"type\", <http://www.w3.org/ns/ldp#RDFSource>; rel=\"type\", </POD-ID/>; rel=\"http://www.w3.org/ns/pim/space#storage\", <https://authorization.inrupt.com/ACR-ID-2>; rel=\"acl\"",
+        "strict-transport-security": "max-age=31536000; includeSubDomains",
+        "vary": "Origin,Accept",
+        "wac-allow": "user=\"read control write\""
+      },
+      "body": ""
+    }
+  },
+  {
+    "request": {
+      "method": "HEAD",
+      "url": "https://authorization.inrupt.com/ACR-ID-2"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "connection": "close",
+        "content-type": "application/ld+json",
+        "link": "<http://www.w3.org/ns/solid/acp#AccessControlResource>; rel=\"type\", <http://www.w3.org/ns/auth/acl#Read>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/auth/acl#Write>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/auth/acl#Append>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/solid/acp#agent>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#client>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#issuer>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#vc>; rel=\"http://www.w3.org/ns/solid/acp#attribute\"",
+        "strict-transport-security": "max-age=31536000; includeSubDomains"
+      },
+      "body": ""
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://authorization.inrupt.com/ACR-ID-2"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "connection": "keep-alive",
+        "content-type": "text/turtle;charset=UTF-8",
+        "link": "<http://www.w3.org/ns/solid/acp#AccessControlResource>; rel=\"type\", <http://www.w3.org/ns/auth/acl#Read>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/auth/acl#Write>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/auth/acl#Append>; rel=\"http://www.w3.org/ns/solid/acp#grant\", <http://www.w3.org/ns/solid/acp#agent>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#client>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#issuer>; rel=\"http://www.w3.org/ns/solid/acp#attribute\", <http://www.w3.org/ns/solid/acp#vc>; rel=\"http://www.w3.org/ns/solid/acp#attribute\"",
+        "strict-transport-security": "max-age=31536000; includeSubDomains",
+        "transfer-encoding": "chunked"
+      },
+      "body": "<https://authorization.inrupt.com/ACR-ID-2>\n        a       <http://www.w3.org/ns/solid/acp#AccessControlResource>;\n        <http://www.w3.org/ns/solid/acp#accessControl>\n                <https://authorization.inrupt.com/ACR-ID-2#defaultAccessControl> , <https://authorization.inrupt.com/ACR-ID#POLICY-ID> .\n\n<https://authorization.inrupt.com/ACR-ID-2#defaultAccessControlAgentMatcherReadPolicy>\n        a       <http://www.w3.org/ns/solid/acp#Policy>;\n        <http://www.w3.org/ns/solid/acp#allow>\n                <http://www.w3.org/ns/auth/acl#Read>;\n        <http://www.w3.org/ns/solid/acp#anyOf>\n                <https://authorization.inrupt.com/ACR-ID-2#defaultAccessControlAgentMatcherReadPolicyMatcher> .\n\n<https://authorization.inrupt.com/ACR-ID-2#defaultAccessControlAgentMatcherReadPolicyMatcher>\n        a       <http://www.w3.org/ns/solid/acp#Matcher>;\n        <http://www.w3.org/ns/solid/acp#agent>\n                <http://www.w3.org/ns/solid/acp#PublicAgent> .\n\n<https://authorization.inrupt.com/ACR-ID-2#defaultAccessControl>\n        a       <http://www.w3.org/ns/solid/acp#AccessControl>;\n        <http://www.w3.org/ns/solid/acp#apply>\n                <https://authorization.inrupt.com/ACR-ID-2#defaultAccessControlAgentMatcherReadPolicy> .\n"
+    }
+  }
+]

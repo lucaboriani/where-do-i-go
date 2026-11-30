@@ -49,6 +49,10 @@ as it does today.
    write to the owner's WebID only (not public, not authenticated). That is where the owner's access
    to every new resource comes from. `travel/` exists, is empty, and has no policies of its own
    (left over from the failed setup).
+8. An `If-Match` PUT (204) of a publicly granted document left its anonymous GET at 200: the grant
+   survives a content update (measured 2026-11-30).
+9. The **owner's** `WAC-Allow` on a publicly granted document was `user="read control write"` with
+   **no `public=`** token, so it cannot be used to detect a public grant (measured 2026-11-30).
 
 ## Approaches considered
 
@@ -125,9 +129,8 @@ no grant of its own, so it is private exactly when no ancestor passes anything d
 | `media/<id>/web.*`, `thumb.*` | `lib/media/upload.ts` after each derivative, **including on 412 reuse** | `true` (matches WAC, where `media/` is public by default) |
 
 - **Trip documents are granted only in the publish transaction**, not in `saveTrip`'s create path.
-  Creating a trip as published runs that transaction. If a create fails part-way, the documents stay
-  private (fail closed) and the recovery is to publish again; `saveTrip` itself does not converge on
-  a retry (its `If-None-Match: *` PUT answers 412) and the spec does not claim it does.
+  A trip is always created as a draft (plan Task 7) and published afterwards, so a new trip's
+  documents start private (fail closed); if publishing fails part-way, the recovery is to publish again.
 - **`lib/pod/write.ts`'s index rebuild gets no grant.** It cannot import `access.ts` (that would be
   an import cycle), it does not know the trip status, and it has no callers outside tests.
 - **Entry documents** already get explicit `makePublic` / `makePrivate`; no change.

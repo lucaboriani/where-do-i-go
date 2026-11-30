@@ -243,7 +243,7 @@ then passes `tripStatus`.
 
 ### Task 8: Docs, full gate, manual check on the owner's Pod
 
-**Files:** `docs/decisions.md` (new §40; §19 pointer; §14 log), `docs/data-model.md` §4/§5,
+**Files:** `docs/decisions.md` (§40 already exists: drop "not yet implemented", add what was built; §14 log), `docs/data-model.md` §4/§5,
 `docs/phase-0-spike.md`, `docs/deploy.md` §6–§7, `eslint.config.mjs` messages at lines 131 and 319
 (no longer "not reliably detectable; see §19"), `TODO.md`.
 
@@ -262,5 +262,5 @@ then passes `tripStatus`.
 - [ ] **Step 4: cleanup:** the owner deletes the "acp-check" trip's resources and the hand-written
   `privacy.ttl` (or keeps them as their first real trip — ask).
 - [ ] **Step 5:** whole-branch review by `fullstack-solid-reviewer`.
-- [ ] **Step 6:** commit `docs: ACP support — decisions §40, data model §5, deploy`; ask the owner
+- [ ] **Step 6:** commit `docs: ACP support — decisions §40 updated, data model §5, deploy`; ask the owner
   before merging and pushing; remind them to revoke the spike app credentials.

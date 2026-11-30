@@ -1,0 +1,27 @@
+[
+  {
+    "request": {
+      "method": "HEAD",
+      "url": "https://storage.inrupt.com/POD-ID/where-i-go-acp-capture-SCRATCH/doc.ttl"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "accept-patch": "application/sparql-update",
+        "accept-post": "text/turtle,*/*,application/ld+json,application/n-triples",
+        "accept-put": "text/turtle,*/*,application/rdf+json,application/rdf+xml,text/rdf+n3,application/n-triples,application/n-quads,application/ld+json,application/trig",
+        "allow": "GET,HEAD,OPTIONS,PATCH,PUT,DELETE",
+        "cache-control": "must-revalidate, no-transform, max-age=0, private",
+        "connection": "close",
+        "content-type": "text/turtle",
+        "etag": "\"a8cc96d5e6b700e819ec3b2f08b7e4278d64840bc059276a6086f78ae7486d87\"",
+        "last-modified": "Mon, 30 Nov 2026 10:34:21 GMT",
+        "link": "<http://www.w3.org/ns/ldp#Resource>; rel=\"type\", <http://www.w3.org/ns/ldp#RDFSource>; rel=\"type\", </POD-ID/>; rel=\"http://www.w3.org/ns/pim/space#storage\", <https://authorization.inrupt.com/ACR-ID-2>; rel=\"acl\"",
+        "strict-transport-security": "max-age=31536000; includeSubDomains",
+        "vary": "Origin,Accept",
+        "wac-allow": "user=\"read control write\""
+      },
+      "body": ""
+    }
+  }
+]
