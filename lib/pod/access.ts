@@ -939,11 +939,12 @@ async function setDocumentPublicRead(
   known?: Mechanism,
 ): Promise<Result<AccessState>> {
   const { fetch } = opts;
-  // No webId: ACP is refused before the apply writes; an unknown mechanism waits for it.
+  // No webId: detect first, so ACP (or a failed detection) is refused before any write.
   let before = known;
   if (!opts.webId && !before) {
     const found = await mechanismOf(url, opts);
-    if (found.ok) before = found.value;
+    if (!found.ok) return err(found.error);
+    before = found.value;
   }
   if (!opts.webId && before === "acp")
     return err(unverified(url, NEEDS_WEBID, "no webId was given"));

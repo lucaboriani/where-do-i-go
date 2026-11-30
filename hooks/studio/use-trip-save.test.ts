@@ -514,6 +514,63 @@ describe("useTripSave — after an unfinished publish, the next save finishes it
     expect(saveTripMock).not.toHaveBeenCalled();
   });
 
+  it("unpublish fails at acl before trip.ttl, form switched back to published: save calls publishTrip, never saveTrip", async () => {
+    // Revocation precedes the trip.ttl write, so nothing completed — yet some
+    // documents may already be private. The next save must still go through
+    // the status-change path, conditioned on the ETag it started from.
+    unpublishTripMock.mockResolvedValue(
+      publishReport({
+        completed: [],
+        failed: { step: "acl", error: { kind: "http", url: `${POD}x`, status: 500 } },
+        recovery: "retry",
+        etag: undefined,
+      }),
+    );
+    publishTripMock.mockResolvedValue(publishReport({ etag: '"p2"' }));
+    saveTripMock.mockResolvedValue(report({ etag: '"v9"' }));
+    const { result, rerender, props } = await mount({
+      initial: { trip: trip({ status: "published" }), etag: '"v1"' },
+      values: values({ status: "draft" }),
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(unpublishTripMock).toHaveBeenCalledTimes(1);
+
+    rerender({ ...props, values: values({ status: "published" }) });
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(saveTripMock, "a bare PUT would leave the revoked documents private").not.toHaveBeenCalled();
+    expect(publishTripMock).toHaveBeenCalledTimes(1);
+    expect(publishTripMock.mock.calls[0][0]).toMatchObject({ etag: '"v1"' });
+  });
+
+  it("unpublish: trip.ttl 412 after the revoke says reload, not 'save it as a draft again'", async () => {
+    unpublishTripMock.mockResolvedValue(
+      publishReport({
+        completed: ["acl"],
+        failed: { step: "trip", error: { kind: "http", url: `${POD}x`, status: 412 } },
+        recovery: "refetch",
+        etag: undefined,
+      }),
+    );
+    const { result } = await mount({
+      initial: { trip: trip({ status: "published" }), etag: '"v1"' },
+      values: values({ status: "draft" }),
+    });
+
+    await act(async () => {
+      await result.current.save();
+    });
+
+    expect(result.current.outcome?.tone).toBe("problem");
+    // A retry on a stale ETag 412s again; only a reload gets a fresh one.
+    expect(result.current.outcome?.text).toMatch(/reload/i);
+    expect(result.current.outcome?.text).not.toMatch(/save it as a draft again/i);
+  });
+
   it("once the retry completes, an unchanged-status save goes back to saveTrip", async () => {
     publishTripMock.mockResolvedValueOnce(unfinished("diary"));
     publishTripMock.mockResolvedValueOnce(publishReport({ etag: '"p2"' }));

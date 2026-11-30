@@ -1513,4 +1513,4 @@ silently dropping one is a worse surprise than a shown error.
 visibility is not, so `storedStatus` stays put: the next save is again a status change and
 re-runs publish/unpublish, which is idempotent, with the new ETag.
 
-After an unfinished publish (`acl`/`diary`) an `unfinished` flag routes the next save through publish/unpublish by the form's status, even back to the old one, until one completes: a plain save would leave granted documents public.
+After an unfinished publish or unpublish (`acl`/`diary`) an `unfinished` flag routes the next save through publish/unpublish by the form's status, even back to the old one, until one completes: a plain save would leave granted documents public, or revoked ones private. The flag is set even when `trip.ttl` was never written (unpublish revokes first); `storedStatus` and the ETag then stay where they were.

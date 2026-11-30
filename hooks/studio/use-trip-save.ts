@@ -134,6 +134,15 @@ function announcePublish(report: PublishTripReport, status: Status): TripSaveOut
   // Unpublish revokes first, so a failure at any step may leave it part-way.
   const unpublishing = status === "draft" && failure.step !== "revalidate";
   if (unpublishing && (failure.step !== "trip" || report.completed.includes("acl"))) {
+    if (report.recovery === "refetch") {
+      return {
+        tone: "problem",
+        text:
+          "Unpublishing did not finish, and the trip changed on your Pod since you opened it. " +
+          "Reload the trip, then save it as a draft to complete it.",
+        detail,
+      };
+    }
     return {
       tone: "problem",
       text:
@@ -282,11 +291,14 @@ export function useTripSave({ session, podRoot, initial, values }: TripSaveSeed)
     // happened after it — so the next save is an update, with its ETag.
     const step = report.failed?.step;
     const unfinishedNow = changingStatus && (step === "acl" || step === "diary");
+    // An unfinished acl/diary routes the next save through publish/unpublish, even with trip.ttl unwritten.
+    if (unfinishedNow) setUnfinished(true);
     if (report.completed.includes("trip")) {
       setTarget({ url: report.tripUrl, etag: report.etag ?? null });
-      // After an unfinished acl/diary the next save publishes/unpublishes again.
-      setUnfinished(unfinishedNow);
-      if (!unfinishedNow) setStoredStatus(trip.status);
+      if (!unfinishedNow) {
+        setUnfinished(false);
+        setStoredStatus(trip.status);
+      }
       setSaved(trip);
     }
     setOutcome(message());

@@ -395,7 +395,9 @@ describe("acpAncestorWalk", () => {
 
       expect(pod.calls).toContainEqual({ method: "GET", url: `${AUTHZ}ACR-ID-9` });
       expect(r.ok).toBe(false);
-      if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+      if (r.ok) return;
+      expect(r.error.kind).toBe("accessUnverified");
+      if (r.error.kind !== "accessUnverified") return;
       expect(r.error.found).toContain(`${AUTHZ}ACR-ID-9#POLICY-ID`);
     });
 
@@ -404,7 +406,9 @@ describe("acpAncestorWalk", () => {
       const r = await walk(pod);
 
       expect(r.ok).toBe(false);
-      if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+      if (r.ok) return;
+      expect(r.error.kind).toBe("accessUnverified");
+      if (r.error.kind !== "accessUnverified") return;
       expect(r.error.found).toContain("ACR-ID-9#");
     });
 
@@ -425,7 +429,9 @@ describe("acpAncestorWalk", () => {
       const r = await walk(pod);
 
       expect(r.ok).toBe(false);
-      if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+      if (r.ok) return;
+      expect(r.error.kind).toBe("accessUnverified");
+      if (r.error.kind !== "accessUnverified") return;
       expect(r.error.found).toContain(ref);
       expect(pod.calls.filter((c) => c.url.startsWith("https://other.example"))).toEqual([]);
     });
@@ -496,7 +502,9 @@ describe("acpAncestorWalk: further grants and input", () => {
 
     const r = await acpAncestorWalk(`${ESS_ROOT}trips/a/doc.ttl`, { fetch: pod.fetch, webId: OWNER });
     expect(r.ok).toBe(false);
-    if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.kind).toBe("accessUnverified");
+    if (r.error.kind !== "accessUnverified") return;
     expect(r.error.found).toContain("acPub");
   });
 
@@ -538,7 +546,9 @@ describe("untyped policies are still policies", () => {
 
     const r = await acpAncestorWalk(`${ESS_ROOT}trips/a/doc.ttl`, { fetch: pod.fetch, webId: OWNER });
     expect(r.ok).toBe(false);
-    if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.kind).toBe("accessUnverified");
+    if (r.error.kind !== "accessUnverified") return;
     expect(r.error.found).toContain("#pub");
   });
 });
@@ -584,7 +594,9 @@ describe("the ACP container path", () => {
     const r = await createContainer(TRAVEL, { fetch: pod.fetch });
 
     expect(r.ok).toBe(false);
-    if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.kind).toBe("accessUnverified");
+    if (r.error.kind !== "accessUnverified") return;
     expect(`${r.error.expected} ${r.error.found}`).toMatch(/webId/i);
     expect(writes(pod, isAcr)).toEqual([]);
   });
@@ -596,7 +608,9 @@ describe("the ACP container path", () => {
     const r = await createContainer(TRAVEL, { fetch: pod.fetch, webId: OWNER });
 
     expect(r.ok).toBe(false);
-    if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.kind).toBe("accessUnverified");
+    if (r.error.kind !== "accessUnverified") return;
     expect(r.error.found).toContain("pubMembers");
     expect(pod.calls.filter((c) => c.method === "DELETE")).toEqual([]);
     expect(writes(pod, isAcr)).toEqual([]);
@@ -634,7 +648,9 @@ describe("the ACP container path", () => {
       const r = await init(pod);
 
       expect(r.ok).toBe(false);
-      if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+      if (r.ok) return;
+      expect(r.error.kind).toBe("accessUnverified");
+      if (r.error.kind !== "accessUnverified") return;
       expect(r.error.url).toBe(POD);
       expect(r.error.found).toContain("pubMembers");
       expect(writes(pod, isAcr)).toEqual([]);
@@ -688,9 +704,28 @@ describe("documents on ACP", () => {
     const r = await run(pod);
 
     expect(r.ok).toBe(false);
-    if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.kind).toBe("accessUnverified");
+    if (r.error.kind !== "accessUnverified") return;
     expect(`${r.error.expected} ${r.error.found}`).toMatch(/webId/i);
     expect(pod.calls.filter((c) => c.method !== "GET" && c.method !== "HEAD")).toEqual([]);
+  });
+
+  it.each([
+    ["makePublic", false, (pod: FakePod) => makePublic(DOC, { fetch: pod.fetch })],
+    ["makePrivate", true, (pod: FakePod) => makePrivate(DOC, { fetch: pod.fetch })],
+  ])("%s with no webId returns the detection error, and writes nothing, when detection fails", async (_n, granted, run) => {
+    const pod = docPod({ granted }).once("HEAD", ACR2, { status: 500 });
+    const r = await run(pod);
+
+    // The injected failure was served, so detection really did fail.
+    expect(pod.queue.get(`HEAD ${ACR2}`)).toEqual([]);
+    expect(pod.calls.filter((c) => c.method !== "GET" && c.method !== "HEAD")).toEqual([]);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.kind).toBe("accessUnverified");
+    if (r.error.kind !== "accessUnverified") return;
+    expect(r.error.expected).toContain("access control resource");
   });
 
   it("setInheritedPublicRead on ACP grants, verifies, and returns governedBy 'own'", async () => {
@@ -714,7 +749,9 @@ describe("documents on ACP", () => {
 
     expect(patches(pod)).toHaveLength(1); // the revoke itself was sent
     expect(r.ok).toBe(false);
-    if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.kind).toBe("accessUnverified");
+    if (r.error.kind !== "accessUnverified") return;
     expect(r.error.url).toBe(SCRATCH);
     expect(r.error.found).toContain("pubMembers");
   });

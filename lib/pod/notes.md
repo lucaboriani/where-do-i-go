@@ -1149,7 +1149,8 @@ half so its refusal still comes first) and pass it down. A detection failure is 
 default: skipping the walk on an unknown mechanism let a failed probe after a revoke return `ok`
 while an ancestor still passed public read down. On ACP, `walkIfAcp` runs `acpAncestorWalk`; a walk
 failure is an error, never `read:false`. ACP without a `webId` is an error, and a document write
-with no `webId` detects first, so on ACP it is refused before the apply writes any ACR.
+with no `webId` detects first, so on ACP, or when that detection fails, it is refused before the
+apply writes any ACR.
 
 **No anonymous HEAD in verification.** The decision is not to add one. This module uses only the fetch
 it is handed (`CALLS` asserts it), and that fetch is the owner's session. An anonymous probe would need
@@ -1214,7 +1215,9 @@ trip or diary write. The other order left a window, and on failure a resting sta
 the trip said draft while its bytes stayed public. Now a failure leaves the trip saying
 published with some of it already private: it fails closed, and a retry converges. Publish
 keeps its order (status first, then grants), so a failed grant leaves less public, not more.
-The studio words an unfinished unpublish as such, never "publish again".
+The studio words an unfinished unpublish as such, never "publish again". When the `trip.ttl` write after
+the revoke fails its precondition (`refetch`), the studio says reload: a retry on the stale ETag
+would only 412 again.
 
 ## A status change is never a bare PUT
 

@@ -319,7 +319,7 @@ describe("applyDocumentPublicRead, the document write's apply half", () => {
    */
   it("is where makePublic's refusal against that server is decided", async () => {
     const half = await applyDocumentPublicRead(DOC, yesMan(), true);
-    const whole = await makePublic(DOC, { fetch: yesMan() });
+    const whole = await makePublic(DOC, { fetch: yesMan(), webId: WEBID });
 
     expect(half.ok).toBe(false);
     expect(whole.ok).toBe(false);
