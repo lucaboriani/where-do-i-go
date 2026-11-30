@@ -1120,6 +1120,39 @@ refusal unchanged, so the WAC path is byte-for-byte as before. `initialiseContai
 and a public member policy above them would reach everything below. This supersedes the "not a
 mechanism branch" rule for ACP containers only; documents still go through `universalAccess`.
 
+## WAC-Allow without public= is silence
+
+solid-client parses `WAC-Allow` into `public: {read:false, ...}` even when the header has no
+`public=` part. ESS sends the owner `user="read control write"` alone (Task 1's
+`owner-head-granted-doc.json`), so a granted document read back as `public read=false` from the
+"server". `readServerPublicAccess` captures the raw header through a wrapping fetch, with no extra
+request, and counts it as server evidence only when it names `public=`. Otherwise the caller falls
+back to the stored rules and says `verifiedBy: "rules"`. The container verify path still uses
+`serverPublicAccess` directly, since it is WAC-only and CSS always sends `public=`.
+
+## Documents on ACP are walked
+
+On ACP a document's own ACR is not the whole answer: an ancestor's member policy can pass public read
+down. So document `makePublic`/`makePrivate`, `setInheritedPublicRead` and `getAccess`'s rules
+fallback call `walkIfAcp`, which runs `detectMechanism` and then `acpAncestorWalk`. A walk failure
+is an error, never `read:false`. On WAC or an unknown mechanism, nothing is added, so today's result
+stands. ACP without a `webId` is an error.
+
+**No anonymous HEAD in verification.** The decision is not to add one. This module uses only the fetch
+it is handed (`CALLS` asserts it), and that fetch is the owner's session. An anonymous probe would need
+the ambient `fetch`, the silent downgrade `AccessOptions` warns against. It would also be one sample
+of one resource at one instant, so no stronger evidence than the read-back plus the walk, and a
+logged-out browser request to ESS adds a CORS dependency. Enforcement is still proved only from the
+denied context, in the manual live check (Task 8).
+
+## setInheritedPublicRead
+
+For documents WAC makes public through their container's `acl:default`. On WAC it writes nothing
+and reads nothing beyond detection, returning `{ url, governedBy: "container" }`. That is a separate
+shape, so it cannot be mistaken for a verified `read`. On ACP it is the document path above plus
+`governedBy: "own"`. If detection fails, one plain read names a network or HTTP failure
+(`readFailure`). Otherwise the detection's `accessUnverified` stands.
+
 ## Blank-node references fail closed
 
 `getUrlAll` returns only named nodes, so a blank-node object under any ACP reference predicate

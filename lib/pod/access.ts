@@ -172,6 +172,33 @@ function serverPublicAccess(
   return "public" in effective ? effective.public : undefined;
 }
 
+/** `serverPublicAccess`, but only when the raw WAC-Allow names `public=`: the library
+ *  parses a header without it as public:false. ./notes.md#wac-allow-without-public-is-silence */
+async function readServerPublicAccess(
+  url: string,
+  fetch: PodFetch,
+): Promise<ReturnType<typeof serverPublicAccess>> {
+  let raw = "";
+  const capturing: PodFetch = async (input, init) => {
+    const res = await fetch(input, init);
+    raw = res.headers.get("wac-allow") ?? "";
+    return res;
+  };
+  const info = await getResourceInfo(url, { fetch: capturing });
+  return /(^|[\s,])public\s*=/i.test(raw) ? serverPublicAccess(info) : undefined;
+}
+
+/** On ACP a document is only as private as its ancestors' member policies; on
+ *  WAC or an unknown mechanism, nothing to add. ./notes.md#documents-on-acp-are-walked */
+async function walkIfAcp(url: string, opts: AccessOptions): Promise<Result<null>> {
+  const mechanism = await detectMechanism(url, opts.fetch);
+  if (!mechanism.ok || mechanism.value !== "acp") return ok(null);
+  if (!opts.webId) {
+    return err(unverified(url, "the owner's webId, to check ACP ancestors", "no webId was given"));
+  }
+  return acpAncestorWalk(url, { fetch: opts.fetch, webId: opts.webId });
+}
+
 /**
  * "acp" only when the access control resource was read; "wac" only when a WAC ACL
  * was read; anything else is an error, never a guess. Call it on a target that exists.
@@ -858,9 +885,10 @@ export async function applyDocumentPublicRead(
  *  dy:status flip — two operations, one transaction (§10). */
 async function setDocumentPublicRead(
   url: string,
-  fetch: PodFetch,
+  opts: AccessOptions,
   read: boolean,
 ): Promise<Result<AccessState>> {
+  const { fetch } = opts;
   const applied = await applyDocumentPublicRead(url, fetch, read);
   if (!applied.ok) return err(applied.error);
 
@@ -869,7 +897,7 @@ async function setDocumentPublicRead(
   // the same reason as the container verify: a read-back after our own write.
   let server: ReturnType<typeof serverPublicAccess>;
   try {
-    server = serverPublicAccess(await getResourceInfo(url, { fetch: uncached(fetch) }));
+    server = await readServerPublicAccess(url, uncached(fetch));
   } catch (cause) {
     return err(toPodError(url, cause));
   }
@@ -882,6 +910,8 @@ async function setDocumentPublicRead(
       ),
     );
   }
+  const walked = await walkIfAcp(url, opts);
+  if (!walked.ok) return err(walked.error);
 
   return ok({
     url,
@@ -904,7 +934,7 @@ async function setDocumentPublicRead(
 export function makePublic(url: string, opts: AccessOptions): Promise<Result<AccessState>> {
   return isContainerUrl(url)
     ? setContainerAccess(url, opts, true)
-    : setDocumentPublicRead(url, opts.fetch, true);
+    : setDocumentPublicRead(url, opts, true);
 }
 
 /** Take a resource out of public reach. The owner keeps it; this is the ACL
@@ -912,7 +942,7 @@ export function makePublic(url: string, opts: AccessOptions): Promise<Result<Acc
 export function makePrivate(url: string, opts: AccessOptions): Promise<Result<AccessState>> {
   return isContainerUrl(url)
     ? setContainerAccess(url, opts, false)
-    : setDocumentPublicRead(url, opts.fetch, false);
+    : setDocumentPublicRead(url, opts, false);
 }
 
 /**
@@ -924,7 +954,7 @@ export function makePrivate(url: string, opts: AccessOptions): Promise<Result<Ac
 export async function getAccess(url: string, opts: AccessOptions): Promise<Result<PublicAccess>> {
   let server: ReturnType<typeof serverPublicAccess>;
   try {
-    server = serverPublicAccess(await getResourceInfo(url, { fetch: opts.fetch }));
+    server = await readServerPublicAccess(url, opts.fetch);
   } catch (cause) {
     return err(toPodError(url, cause));
   }
@@ -955,6 +985,9 @@ export async function getAccess(url: string, opts: AccessOptions): Promise<Resul
       ),
     );
   }
+  // ACP: an ancestor's member policy can grant what this ACR does not show.
+  const walked = await walkIfAcp(url, opts);
+  if (!walked.ok) return err(walked.error);
   return ok({
     url,
     read: rules.read,
@@ -962,6 +995,33 @@ export async function getAccess(url: string, opts: AccessOptions): Promise<Resul
     write: rules.write,
     verifiedBy: "rules",
   });
+}
+
+/** Detection says only "unknown"; a plain read names a network or HTTP failure. */
+async function readFailure(url: string, fetch: PodFetch, fallback: PodError): Promise<PodError> {
+  try {
+    await getResourceInfo(url, { fetch });
+    return fallback;
+  } catch (cause) {
+    return toPodError(url, cause);
+  }
+}
+
+export type InheritedPublicRead =
+  { url: string; governedBy: "container" } | (AccessState & { governedBy: "own" });
+
+/** A document's public read where it has its own policy. On WAC its container's
+ *  default governs it, so nothing is written. ./notes.md#setinheritedpublicread */
+export async function setInheritedPublicRead(
+  url: string,
+  read: boolean,
+  opts: { fetch: PodFetch; webId: string },
+): Promise<Result<InheritedPublicRead>> {
+  const mechanism = await detectMechanism(url, opts.fetch);
+  if (!mechanism.ok) return err(await readFailure(url, opts.fetch, mechanism.error));
+  if (mechanism.value === "wac") return ok({ url, governedBy: "container" });
+  const set = await setDocumentPublicRead(url, opts, read);
+  return set.ok ? ok({ ...set.value, governedBy: "own" }) : err(set.error);
 }
 
 /**

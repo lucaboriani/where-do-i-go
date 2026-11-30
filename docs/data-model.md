@@ -354,6 +354,12 @@ So: every access-control operation goes through one interface with roughly four 
 implementations behind it. Nothing else in the codebase touches access control. If ACL
 handling leaks into feature code, the eventual migration becomes a rewrite.
 
+One addition, for ACP (`docs/decisions.md` §40): `setInheritedPublicRead(url, read)`, for a
+*document* that WAC makes public through its container's default (diary, trip, index, media
+derivatives). On WAC it is a no-op and says so (`governedBy: "container"`), never claiming the
+requested `read`. On ACP, where containers stay owner-only, it grants or revokes the document's
+own public read and verifies it, ancestors included (`governedBy: "own"`).
+
 ### First-run setup
 
 Creating containers and setting initial ACLs by hand is the step where new deployers give up.

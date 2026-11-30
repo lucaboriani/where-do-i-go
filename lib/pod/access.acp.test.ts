@@ -6,9 +6,14 @@ import {
   acpOwnerOnlyViolation,
   createContainer,
   detectMechanism,
+  getAccess,
   initialiseContainers,
+  makePrivate,
+  makePublic,
   resolveContainerAcl,
+  setInheritedPublicRead,
 } from "@/lib/pod/access";
+import { NS } from "@/lib/vocab";
 
 /**
  * Mechanism detection: "acp" or "wac" only on positive evidence. The Pod is a
@@ -27,6 +32,15 @@ class FakePod {
   readonly state = new Map<string, Reply>();
   readonly queue = new Map<string, Reply[]>();
   readonly calls: { method: string; url: string }[] = [];
+  /** Request bodies, kept apart from `calls` so those stay comparable by method+url. */
+  readonly sent: { method: string; url: string; body: string }[] = [];
+  readonly hooks = new Map<string, (body: string) => void>();
+
+  /** Run `fn` when a successful `method url` is served: how a write changes later reads. */
+  on(method: string, url: string, fn: (body: string) => void): this {
+    this.hooks.set(`${method} ${url}`, fn);
+    return this;
+  }
 
   /** First recorded answer per method+url wins: the state before any write. */
   seed(entries: Recorded[]): this {
@@ -53,9 +67,12 @@ class FakePod {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
     this.calls.push({ method, url });
+    const sentBody = typeof init?.body === "string" ? init.body : "";
+    this.sent.push({ method, url, body: sentBody });
     const reply = this.queue.get(`${method} ${url}`)?.shift() ?? this.state.get(`${method} ${url}`);
     if (reply === "network") throw new TypeError("fetch failed");
     if (!reply) return new Response(null, { status: 404 });
+    if (reply.status < 300) this.hooks.get(`${method} ${url}`)?.(sentBody);
     const bodiless = method === "HEAD" || reply.status === 204 || !reply.body;
     const res = new Response(bodiless ? null : reply.body, { status: reply.status, headers: reply.headers });
     // A synthetic Response has url "", and the library resolves Link targets against it.
@@ -618,5 +635,125 @@ describe("the ACP container path", () => {
       expect(r.error.found).toContain("pubMembers");
       expect(writes(pod, isAcr)).toEqual([]);
     });
+  });
+});
+
+/* ------------------------------------- Task 5: documents on ACP, setInheritedPublicRead */
+
+describe("documents on ACP", () => {
+  const SCRATCH = `${ESS_ROOT}where-i-go-acp-capture-SCRATCH/`;
+  const DOC = `${SCRATCH}doc.ttl`;
+  const ACR2 = `${AUTHZ}ACR-ID-2`;
+  const grantFx = fixture("doc-public-grant-acr");
+  const BEFORE = asReply(rec("doc-public-grant-acr", "GET", ACR2));
+  const AFTER = asReply(grantFx[6]);
+  const PUBLIC = `${NS.acp}PublicAgent`;
+
+  /** The doc starts private; a PATCH to its ACR is what makes the next GET show the grant (and back). */
+  function docPod(opts: { granted?: boolean } = {}): FakePod {
+    expect(BEFORE.body).not.toContain(PUBLIC);
+    expect(AFTER.body).toContain(PUBLIC);
+    const pod = new FakePod().seed(fixture("owner-head-granted-doc")).seed(grantFx).seed(fixture("fresh-container-acr")).seed(fixture("root-acr"));
+    pod.put("GET", ACR2, opts.granted ? AFTER : BEFORE);
+    pod.on("PATCH", ACR2, () => pod.put("GET", ACR2, opts.granted ? BEFORE : AFTER));
+    return pod;
+  }
+  const patches = (pod: FakePod) => pod.sent.filter((c) => c.method === "PATCH" && c.url === ACR2);
+
+  it("makePublic sends the ACR write, reads it back, and walks the ancestors", async () => {
+    const pod = docPod();
+    const r = await makePublic(DOC, { fetch: pod.fetch, webId: OWNER });
+
+    expect(r).toMatchObject({ ok: true, value: { url: DOC, read: true, append: false, write: false } });
+    expect(patches(pod)).toHaveLength(1);
+    expect(patches(pod)[0].body.length).toBeGreaterThan(0);
+    // The grant is visible only because the PATCH changed the fake: a GET after it, not a replay.
+    const lastGet = pod.calls.map((c, i) => ({ ...c, i })).filter((c) => c.method === "GET" && c.url === ACR2).pop();
+    const patchAt = pod.calls.findIndex((c) => c.method === "PATCH");
+    expect(lastGet && lastGet.i).toBeGreaterThan(patchAt);
+    expect(pod.calls).toContainEqual({ method: "GET", url: `${AUTHZ}ACR-ID-4` }); // the walk read the parent's ACR
+  });
+
+  it("setInheritedPublicRead on ACP grants, verifies, and returns governedBy 'own'", async () => {
+    const pod = docPod();
+    const r = await setInheritedPublicRead(DOC, true, { fetch: pod.fetch, webId: OWNER });
+
+    expect(r).toMatchObject({
+      ok: true,
+      value: { url: DOC, governedBy: "own", read: true, write: false, append: false, inherits: false, inheritsVerifiedBy: "notApplicable" },
+    });
+    expect(patches(pod)).toHaveLength(1);
+    expect(pod.calls).toContainEqual({ method: "GET", url: `${AUTHZ}ACR-ID-4` });
+  });
+
+  it("makePrivate on ACP errs when an ancestor still passes public read down", async () => {
+    const pod = docPod({ granted: true });
+    const publicBody = fixture("container-public-member-acr")[6].response.body;
+    expect(publicBody).toContain("#pubMembers");
+    container(pod, SCRATCH, 5, publicBody); // the parent now hands public read to its members
+    const r = await makePrivate(DOC, { fetch: pod.fetch, webId: OWNER });
+
+    expect(patches(pod)).toHaveLength(1); // the revoke itself was sent
+    expect(r.ok).toBe(false);
+    if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+    expect(r.error.url).toBe(SCRATCH);
+    expect(r.error.found).toContain("pubMembers");
+  });
+
+  it("an owner WAC-Allow without public= is not read as public:false", async () => {
+    const head = rec("owner-head-granted-doc", "HEAD", DOC).response.headers["wac-allow"];
+    expect(head).toBe('user="read control write"'); // the recorded header carries no public=
+    const pod = docPod({ granted: true });
+    const r = await getAccess(DOC, { fetch: pod.fetch, webId: OWNER });
+
+    expect(r).toMatchObject({ ok: true, value: { read: true, verifiedBy: "rules" } });
+  });
+
+  it("control: a WAC-Allow that does carry public= is still the server's word", async () => {
+    const pod = docPod();
+    const h = rec("owner-head-granted-doc", "HEAD", DOC).response;
+    const wacAllow = edited(h.headers["wac-allow"], 'user="read control write"', 'user="read control write",public="read"');
+    pod.put("HEAD", DOC, { status: 200, headers: { ...h.headers, "wac-allow": wacAllow } });
+    const r = await getAccess(DOC, { fetch: pod.fetch, webId: OWNER });
+
+    expect(r).toMatchObject({ ok: true, value: { read: true, verifiedBy: "server" } });
+  });
+
+  it("getAccess on ACP reports inherited public read, not read:false", async () => {
+    const pod = docPod({ granted: true });
+    const r = await getAccess(DOC, { fetch: pod.fetch, webId: OWNER });
+
+    expect(r).toMatchObject({ ok: true, value: { url: DOC, read: true, write: false, append: false } });
+    expect(pod.calls).toContainEqual({ method: "GET", url: `${AUTHZ}ACR-ID-4` }); // walked on the rules fallback
+  });
+});
+
+describe("setInheritedPublicRead on WAC", () => {
+  const WDOC = `${WAC_URL}entry.ttl`;
+  const wacDocPod = () => {
+    const acl = `${WDOC}.acl`;
+    const turtle = { "content-type": "text/turtle" };
+    return new FakePod()
+      .put("HEAD", WDOC, { status: 200, headers: { ...turtle, link: `<${acl}>; rel="acl"` } })
+      .put("HEAD", acl, { status: 200, headers: turtle })
+      .put("GET", acl, {
+        status: 200,
+        headers: { ...turtle, etag: '"acl-1"' },
+        body: `@prefix acl: <http://www.w3.org/ns/auth/acl#>.
+<${acl}#owner> a acl:Authorization; acl:agent <${WEBID}>; acl:accessTo <${WDOC}>; acl:mode acl:Read, acl:Write, acl:Control.`,
+      });
+  };
+
+  it("writes nothing, reads no ACL beyond detection, and returns governedBy 'container'", async () => {
+    const twin = wacDocPod();
+    expect(await detectMechanism(WDOC, twin.fetch)).toEqual({ ok: true, value: "wac" });
+    expect(twin.calls.length).toBeGreaterThan(0);
+
+    const pod = wacDocPod();
+    const r = await setInheritedPublicRead(WDOC, true, { fetch: pod.fetch, webId: WEBID });
+
+    expect(r).toEqual({ ok: true, value: { url: WDOC, governedBy: "container" } });
+    expect(pod.calls).toEqual(twin.calls); // exactly what detection does, nothing more
+    expect(pod.calls.filter((c) => c.method !== "GET" && c.method !== "HEAD")).toEqual([]);
   });
 });
