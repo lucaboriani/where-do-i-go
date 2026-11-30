@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { getResourceInfoWithAcr, hasAccessibleAcr } from "@inrupt/solid-client/acp/acp";
 import { describe, expect, it } from "vitest";
-import { detectMechanism, resolveContainerAcl } from "@/lib/pod/access";
+import {
+  acpAncestorWalk,
+  acpOwnerOnlyViolation,
+  detectMechanism,
+  resolveContainerAcl,
+} from "@/lib/pod/access";
 
 /**
  * Mechanism detection: "acp" or "wac" only on positive evidence. The Pod is a
@@ -161,5 +166,245 @@ describe("detectMechanism", () => {
     await detectMechanism(ESS_ROOT, pod.fetch);
     expect(pod.calls.length).toBeGreaterThan(0);
     expect(pod.calls.filter((c) => c.method !== "GET" && c.method !== "HEAD")).toEqual([]);
+  });
+});
+
+/* ---------------------------------------------- owner-only check and ancestor walk */
+
+const OWNER = "https://id.example/owner";
+const AUTHZ = "https://authorization.inrupt.com/";
+const PUBLIC_POLICY = `${AUTHZ}ACR-ID-5#pubMembers`;
+const rec = (name: string, method: string, url: string): Recorded => {
+  const hit = fixture(name).find((e) => e.request.method === method && e.request.url === url);
+  if (!hit) throw new Error(`no recorded ${method} ${url} in ${name}`);
+  return hit;
+};
+const ROOT_ACR_BODY = rec("root-acr", "GET", ESS_ACR).response.body;
+const asReply = (e: Recorded): Exclude<Reply, "network"> => ({ status: e.response.status, headers: e.response.headers, body: e.response.body });
+
+/** Replace `from` and prove it applied, so a missed anchor cannot pass the unmodified fixture. */
+function edited(body: string, from: string | RegExp, to: string): string {
+  const out = body.replace(from, to);
+  expect(out).not.toBe(body);
+  return out;
+}
+
+async function acrOf(pod: FakePod, url: string) {
+  const info = await getResourceInfoWithAcr(url, { fetch: pod.fetch });
+  expect(hasAccessibleAcr(info)).toBe(true);
+  return info as Parameters<typeof acpOwnerOnlyViolation>[0];
+}
+
+/** The root ACR, with its GET body replaced. */
+const rootWith = (body: string) => essPod().put("GET", ESS_ACR, { ...asReply(rec("root-acr", "GET", ESS_ACR)), body });
+
+describe("acpOwnerOnlyViolation", () => {
+  it("passes the recorded root ACR", async () => {
+    expect(acpOwnerOnlyViolation(await acrOf(essPod(), ESS_ROOT), OWNER)).toBeNull();
+  });
+
+  it("refuses the same ACR for a different owner, so the pass above is not 'accept all'", async () => {
+    const v = acpOwnerOnlyViolation(await acrOf(essPod(), ESS_ROOT), "https://id.example/someone-else");
+    expect(v).toEqual(expect.any(String));
+  });
+
+  it("refuses the recorded public member policy, naming it", async () => {
+    const pod = new FakePod().seed(fixture("container-public-member-acr"));
+    const after = fixture("container-public-member-acr")[6];
+    expect(after.response.body).toContain("#pubMembers"); // the post-grant state, not the first GET
+    pod.put("GET", `${AUTHZ}ACR-ID-5`, asReply(after));
+
+    const v = acpOwnerOnlyViolation(await acrOf(pod, `${ESS_ROOT}where-i-go-acp-capture-SCRATCH/inh/`), OWNER);
+    expect(v).toContain(PUBLIC_POLICY);
+  });
+
+  it.each([
+    ["an AuthenticatedAgent matcher", `<http://www.w3.org/ns/solid/acp#AuthenticatedAgent>`],
+    ["another agent", `<https://id.example/someone-else>`],
+  ])("refuses %s", async (_n, matcher) => {
+    const body = edited(ROOT_ACR_BODY, `<${OWNER}>`, matcher);
+    expect(body).toContain(matcher);
+    expect(body).not.toContain(OWNER);
+
+    const v = acpOwnerOnlyViolation(await acrOf(rootWith(body), ESS_ROOT), OWNER);
+    expect(v).toContain("POLICY-ID");
+  });
+
+  it.each([
+    ["policy", "POLICY-ID-2"],
+    ["matcher", "POLICY-ID-3"],
+  ])("fails closed on a %s referenced but absent from the ACR", async (_n, id) => {
+    // Drop the subject block that defines `id`; its references stay behind.
+    const head = `<${AUTHZ}ACR-ID#${id}>\n        a `;
+    const body = ROOT_ACR_BODY.split("\n\n").filter((b) => !b.startsWith(head)).join("\n\n");
+    expect(body).not.toBe(ROOT_ACR_BODY);
+    expect(body).not.toContain(head);
+    expect(body).toContain("#POLICY-ID>"); // the referencing resources are still there
+
+    const v = acpOwnerOnlyViolation(await acrOf(rootWith(body), ESS_ROOT), OWNER);
+    expect(v).toEqual(expect.any(String));
+  });
+
+  it("refuses a public acp:access policy on the ACR itself", async () => {
+    const extra = `
+<${ESS_ACR}> <http://www.w3.org/ns/solid/acp#access> <${ESS_ACR}#acrPublic> .
+<${ESS_ACR}#acrPublic> a <http://www.w3.org/ns/solid/acp#Policy>;
+  <http://www.w3.org/ns/solid/acp#allow> <http://www.w3.org/ns/auth/acl#Read>;
+  <http://www.w3.org/ns/solid/acp#anyOf> <${ESS_ACR}#acrPublicM> .
+<${ESS_ACR}#acrPublicM> a <http://www.w3.org/ns/solid/acp#Matcher>;
+  <http://www.w3.org/ns/solid/acp#agent> <http://www.w3.org/ns/solid/acp#PublicAgent> .
+`;
+    const body = ROOT_ACR_BODY + extra;
+    expect(body).toContain("#acrPublic>");
+
+    const v = acpOwnerOnlyViolation(await acrOf(rootWith(body), ESS_ROOT), OWNER);
+    expect(v).toContain("acrPublic");
+  });
+});
+
+/** The recorded child shape: its own ACR, whose policy refs point at the ROOT ACR's document. */
+const CHILD_ACR_BODY = rec("fresh-container-acr", "GET", `${AUTHZ}ACR-ID-4`).response.body;
+const ROOT_POLICY = `${AUTHZ}ACR-ID#POLICY-ID`;
+function container(pod: FakePod, url: string, n: number, body?: string): void {
+  const acr = `${AUTHZ}ACR-ID-${n}`;
+  const own = edited(CHILD_ACR_BODY, `<${AUTHZ}ACR-ID-4>`, `<${acr}>`);
+  const link = `<http://www.w3.org/ns/ldp#Container>; rel="type", <${acr}>; rel="acl"`;
+  pod.put("HEAD", url, { status: 200, headers: { "content-type": "text/turtle", link } });
+  for (const m of ["HEAD", "GET"]) {
+    const base = rec("root-acr", m, ESS_ACR).response;
+    pod.put(m, acr, { status: 200, headers: base.headers, body: m === "GET" ? (body ?? own) : "" });
+  }
+}
+
+/** A standalone ACR document at ACR-ID-<n>, the root's owner-only ACR renamed. */
+function externalAcr(pod: FakePod, n: number, edit?: (b: string) => string): string {
+  const url = `${AUTHZ}ACR-ID-${n}`;
+  const renamed = edited(ROOT_ACR_BODY, /ACR-ID/g, `ACR-ID-${n}`);
+  const base = rec("root-acr", "GET", ESS_ACR).response;
+  pod.put("GET", url, { status: 200, headers: base.headers, body: edit ? edit(renamed) : renamed });
+  return url;
+}
+
+describe("acpAncestorWalk", () => {
+  const DOC = `${ESS_ROOT}trips/a/doc.ttl`;
+  const walkPod = () => {
+    const pod = essPod();
+    container(pod, `${ESS_ROOT}trips/a/`, 6);
+    container(pod, `${ESS_ROOT}trips/`, 7);
+    return pod;
+  };
+
+  it("stops at the pim:Storage root and requests nothing above it", async () => {
+    const pod = walkPod();
+    const r = await acpAncestorWalk(DOC, { fetch: pod.fetch, webId: OWNER });
+
+    expect(r).toEqual({ ok: true, value: null });
+    // Every ancestor up to and including the root was actually read ...
+    for (const u of [`${ESS_ROOT}trips/a/`, `${ESS_ROOT}trips/`, ESS_ROOT]) {
+      expect(pod.calls).toContainEqual({ method: "HEAD", url: u });
+    }
+    // ... and nothing else on the storage host, nor the origin root above it.
+    const outside = pod.calls.filter((c) => !c.url.startsWith(ESS_ROOT) && !c.url.startsWith(AUTHZ));
+    expect(outside).toEqual([]);
+  });
+
+  it("errs without pim:Storage, fail closed", async () => {
+    const pod = walkPod();
+    const head = rec("root-acr", "HEAD", ESS_ROOT).response;
+    const link = edited(head.headers.link, '<http://www.w3.org/ns/pim/space#Storage>; rel="type", ', "");
+    expect(link).not.toContain("space#Storage");
+    pod.put("HEAD", ESS_ROOT, { status: 200, headers: { ...head.headers, link } });
+
+    const r = await acpAncestorWalk(DOC, { fetch: pod.fetch, webId: OWNER });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.kind).toBe("accessUnverified");
+  });
+
+  it("refuses a grandparent passing public read down, naming the policy", async () => {
+    const pod = walkPod();
+    const after = fixture("container-public-member-acr")[6];
+    container(pod, `${ESS_ROOT}trips/`, 5, after.response.body); // reuse ACR-ID-5's public grant
+    expect(after.response.body).toContain("#pubMembers");
+
+    const r = await acpAncestorWalk(DOC, { fetch: pod.fetch, webId: OWNER });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.kind).toBe("accessUnverified");
+    if (r.error.kind !== "accessUnverified") return;
+    expect(r.error.url).toBe(`${ESS_ROOT}trips/`);
+    expect(r.error.found).toContain("pubMembers");
+  });
+  describe("policies referenced from another ACR document are resolved, not refused", () => {
+    const SCRATCH = `${ESS_ROOT}where-i-go-acp-capture-SCRATCH/`;
+    /** A container whose ACR refs point at ACR-ID-9 (a non-ancestor), edited by `ext`. */
+    function viaNine(ext?: (b: string) => string, ref = `${AUTHZ}ACR-ID-9#POLICY-ID`) {
+      const pod = essPod();
+      const body = edited(CHILD_ACR_BODY, new RegExp(ROOT_POLICY.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"), ref);
+      expect(body).toContain(ref);
+      expect(body).not.toContain(ROOT_POLICY);
+      const own = edited(body, `<${AUTHZ}ACR-ID-4>`, `<${AUTHZ}ACR-ID-8>`);
+      container(pod, SCRATCH, 8, own);
+      if (!ref.startsWith(AUTHZ)) return pod;
+      externalAcr(pod, 9, ext);
+      return pod;
+    }
+    const walk = (pod: FakePod) => acpAncestorWalk(`${SCRATCH}doc.ttl`, { fetch: pod.fetch, webId: OWNER });
+
+    it("passes a fresh container whose ACR references the root ACR's owner-only policy (fetched)", async () => {
+      const pod = essPod().seed(fixture("fresh-container-acr"));
+      expect(CHILD_ACR_BODY).toContain(ROOT_POLICY); // the real recorded shape: a cross-document ref
+
+      expect(await walk(pod)).toEqual({ ok: true, value: null });
+      expect(pod.calls).toContainEqual({ method: "GET", url: ESS_ACR });
+    });
+
+    it("passes when the referenced ACR-ID-9 document is owner-only (control for the refusals below)", async () => {
+      const pod = viaNine();
+      expect(await walk(pod)).toEqual({ ok: true, value: null });
+      expect(pod.calls).toContainEqual({ method: "GET", url: `${AUTHZ}ACR-ID-9` });
+    });
+
+    it.each([403, 500])("refuses when the referenced external ACR answers %i, naming the policy", async (status) => {
+      const pod = viaNine();
+      pod.put("GET", `${AUTHZ}ACR-ID-9`, { status });
+      const r = await walk(pod);
+
+      expect(pod.calls).toContainEqual({ method: "GET", url: `${AUTHZ}ACR-ID-9` });
+      expect(r.ok).toBe(false);
+      if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+      expect(r.error.found).toContain(`${AUTHZ}ACR-ID-9#POLICY-ID`);
+    });
+
+    it("refuses when the referenced external policy grants the public", async () => {
+      const pod = viaNine((b) => edited(b, `<${OWNER}>`, "<http://www.w3.org/ns/solid/acp#PublicAgent>"));
+      const r = await walk(pod);
+
+      expect(r.ok).toBe(false);
+      if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+      expect(r.error.found).toContain("ACR-ID-9#");
+    });
+
+    it("fails closed when the policy is absent from both the ACR and the fetched document", async () => {
+      const head = `<${AUTHZ}ACR-ID-9#POLICY-ID-2>\n        a `;
+      const pod = viaNine((b) => {
+        const out = b.split("\n\n").filter((x) => !x.startsWith(head)).join("\n\n");
+        expect(out).not.toBe(b);
+        return out;
+      });
+      const r = await walk(pod);
+      expect(r.ok).toBe(false);
+    });
+
+    it("refuses a policy on a different origin, and never contacts that origin", async () => {
+      const ref = "https://other.example/acr#POLICY-ID";
+      const pod = viaNine(undefined, ref);
+      const r = await walk(pod);
+
+      expect(r.ok).toBe(false);
+      if (r.ok || r.error.kind !== "accessUnverified") return expect(r.ok).toBe(false);
+      expect(r.error.found).toContain(ref);
+      expect(pod.calls.filter((c) => c.url.startsWith("https://other.example"))).toEqual([]);
+    });
   });
 });

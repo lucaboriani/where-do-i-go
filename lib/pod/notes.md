@@ -1083,3 +1083,40 @@ The request sequence of `getResourceInfoWithAcr` is a property of @inrupt/solid-
 project. `access.acp.test.ts` therefore keeps a stateful `FakePod` behind the injected `fetch`,
 seeded from `test/fixtures/ess/*.json`, rather than MSW handlers that encode that sequence. See
 `access.test.ts` header for the three properties asserted.
+
+## The ACP owner-only check walks the ACR itself
+
+`acpOwnerOnlyViolation` does not use solid-client's `getPolicyUrlAll` family. Those getters go
+through `internal/getPolicyUrls.mjs` (3.0.0), which looks up each `acp:accessControl` in the ACR's
+own dataset and returns `[]` for one that is not there. On ESS a child's ACR references
+`ACR-ID#POLICY-ID`, an access control defined in the root's ACR document. The library therefore
+reports such a child as having no policies at all, which is a vacuous pass. So the check reads the
+ACR thing's `accessControl` / `memberAccessControl` / `access` refs itself. That is why the ACP terms
+live in `lib/vocab.ts`. A ref typed `acp:Policy` is checked directly. Any other ref is followed via
+`acp:apply` / `acp:access`. Anything not found fails closed, and so does an ACR whose document does
+not describe its own URL.
+
+An allow policy passes only when every `allOf`/`anyOf` matcher has exactly one `acp:agent`, equal to
+the owner's WebID, and no `acp:client`, `acp:issuer` or `acp:vc`. `noneOf` is ignored because it only
+narrows. Deny-only policies are skipped. An allow policy with no matcher is refused. Every violation
+is reported, joined, so a public policy is named even beside an unresolvable one.
+
+## Cross-document policy references are resolved, not refused
+
+A ruling recorded during Task 3. `resolveAcrReferences` fetches each document a reference needs, with
+the owner's fetch, until nothing new is missing. Each document must be same-origin with the
+**referencing ACR document**, not with the storage resource, because ESS ACRs live on
+`authorization.inrupt.com`. It must answer 2xx and must describe itself as `acp:AccessControlResource`.
+If not, it stays missing, the reference fails closed, and a cross-origin one is never requested. The
+cache lives for one operation, and `null` marks a document that failed or was refused.
+
+## The ancestor walk ends at pim:Storage or fails
+
+ACP inheritance is recursive, so `acpAncestorWalk` checks the **member** policies of every ancestor
+from the parent upward. It stops after the one whose `Link: rel="type"` carries `PIM.Storage`.
+Reaching the origin without it, an unreadable ancestor, or one with no accessible ACR is
+`accessUnverified`. The walk never requests anything above the storage root.
+
+Mutation control, 2026-11-30: with `if (url) return ok(null);` as the walk's first line,
+`npx vitest run lib/pod/access.acp.test.ts` gave `Tests 10 failed | 20 passed (30)`. The 10 were every
+`acpAncestorWalk` test, including the passes, since each asserts the reads it made. Reverted -> 30 passed.

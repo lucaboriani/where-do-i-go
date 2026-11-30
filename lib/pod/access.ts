@@ -16,6 +16,10 @@ import {
   createAclFromFallbackAcl,
   FetchError,
   getAgentResourceAccessAll,
+  getLinkedResourceUrlAll,
+  getTermAll,
+  getThing,
+  getUrlAll,
   getEffectiveAccess,
   getPublicDefaultAccess,
   getPublicResourceAccess,
@@ -35,9 +39,12 @@ import {
   universalAccess,
   type Access,
   type AclDataset,
+  type SolidDataset,
+  type Thing,
+  type WithAccessibleAcr,
   type WithServerResourceInfo,
 } from "@inrupt/solid-client";
-import { LDP } from "@/lib/vocab";
+import { ACP, LDP, PIM, RDF } from "@/lib/vocab";
 import type { PodFetch } from "./rdf";
 import { err, ok, type PodError, type Result } from "./result";
 import { putGuarded, type Precondition } from "./write";
@@ -192,6 +199,188 @@ export async function detectMechanism(
       "neither could be read, so the access mechanism is unknown",
     ),
   );
+}
+
+/* ------------------------------------------------- ACP: owner-only, ancestors */
+
+/** Other ACR documents a policy reference points into, keyed by document URL. */
+export type ResolvedAcrs = ReadonlyMap<string, SolidDataset>;
+type AcrScope = "all" | "members";
+
+const docOf = (iri: string) => iri.split("#")[0];
+const isA = (thing: Thing, type: string) => getUrlAll(thing, RDF.type).includes(type);
+
+/** "" when the policy grants only to the owner; otherwise why not. */
+function policyViolation(
+  policy: string,
+  lookup: (iri: string) => Thing | null,
+  webId: string,
+): string {
+  const p = lookup(policy);
+  if (!p || !isA(p, ACP.Policy)) return `${policy}: referenced but cannot be evaluated`;
+  if (getUrlAll(p, ACP.allow).length === 0) return "";
+  // noneOf only narrows a match, so it can never widen access past the owner.
+  const matchers = [...getUrlAll(p, ACP.allOf), ...getUrlAll(p, ACP.anyOf)];
+  if (matchers.length === 0) return `${policy}: an allow policy with no allOf/anyOf matcher`;
+  for (const m of matchers) {
+    const matcher = lookup(m);
+    if (!matcher || !isA(matcher, ACP.Matcher))
+      return `${policy}: matcher ${m} cannot be evaluated`;
+    const agents = getTermAll(matcher, ACP.agent).map((t) => t.value);
+    if (agents.length !== 1 || agents[0] !== webId) {
+      return `${policy}: matcher ${m} matches ${agents.join(", ") || "no agent"}, not only the owner`;
+    }
+    if ([ACP.client, ACP.issuer, ACP.vc].some((a) => getTermAll(matcher, a).length > 0)) {
+      return `${policy}: matcher ${m} also matches by client, issuer or VC`;
+    }
+  }
+  return "";
+}
+
+/** Every violation, plus the documents a reference needed but `resolved` lacked.
+ *  ./notes.md#the-acp-owner-only-check-walks-the-acr-itself */
+function evaluateAcr(
+  resource: WithAccessibleAcr,
+  webId: string,
+  resolved: ResolvedAcrs,
+  scope: AcrScope,
+): { violations: string[]; missing: Set<string> } {
+  const acr = resource.internal_acp.acr;
+  const acrUrl = getSourceUrl(acr);
+  const missing = new Set<string>();
+  const lookup = (iri: string): Thing | null => {
+    const doc = docOf(iri);
+    const dataset = doc === docOf(acrUrl) ? acr : resolved.get(doc);
+    if (!dataset) missing.add(doc);
+    return dataset ? getThing(dataset, iri) : null;
+  };
+  const self = getThing(acr, acrUrl);
+  if (!self) return { violations: [`${acrUrl}: the ACR does not describe itself`], missing };
+
+  const refs =
+    scope === "members"
+      ? [ACP.memberAccessControl]
+      : [ACP.accessControl, ACP.memberAccessControl, ACP.access];
+  const violations: string[] = [];
+  const policies = new Set<string>();
+  for (const ref of refs.flatMap((r) => getUrlAll(self, r))) {
+    const control = lookup(ref);
+    if (!control) violations.push(`${ref}: referenced but cannot be evaluated`);
+    else if (isA(control, ACP.Policy)) policies.add(ref);
+    else
+      [ACP.apply, ACP.access].flatMap((r) => getUrlAll(control, r)).forEach((p) => policies.add(p));
+  }
+  for (const policy of policies) violations.push(policyViolation(policy, lookup, webId));
+  return { violations: violations.filter(Boolean), missing };
+}
+
+/**
+ * Pure. A message naming every allow policy that grants anything beyond `webId`,
+ * or that cannot be evaluated (fail closed); `null` when owner-only.
+ */
+export function acpOwnerOnlyViolation(
+  resource: WithAccessibleAcr,
+  webId: string,
+  resolved: ResolvedAcrs = new Map(),
+): string | null {
+  return ownerOnly(resource, webId, resolved, "all");
+}
+
+function ownerOnly(
+  resource: WithAccessibleAcr,
+  webId: string,
+  resolved: ResolvedAcrs,
+  scope: AcrScope,
+): string | null {
+  const { violations } = evaluateAcr(resource, webId, resolved, scope);
+  return violations.length > 0 ? violations.join("; ") : null;
+}
+
+const sameOrigin = (a: string, b: string) => {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+};
+
+/** A document that answered 2xx and parsed as an ACR, or null. */
+async function fetchAcr(doc: string, fetch: PodFetch): Promise<SolidDataset | null> {
+  try {
+    const res = await fetch(doc, { headers: { accept: "text/turtle" } });
+    if (!res.ok) return null;
+    const dataset = await responseToSolidDataset(res);
+    const self = getThing(dataset, doc);
+    return self && isA(self, ACP.AccessControlResource) ? dataset : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fetch the ACR documents an ACR's policies point into. `cache` lives for one
+ *  operation; null marks a document that failed or was refused.
+ *  ./notes.md#cross-document-policy-references-are-resolved-not-refused */
+async function resolveAcrReferences(
+  resource: WithAccessibleAcr,
+  opts: { fetch: PodFetch; webId: string },
+  scope: AcrScope,
+  cache: Map<string, SolidDataset | null> = new Map(),
+): Promise<ResolvedAcrs> {
+  const acrUrl = getSourceUrl(resource.internal_acp.acr);
+  for (;;) {
+    const resolved = new Map([...cache].filter((e): e is [string, SolidDataset] => e[1] !== null));
+    const { missing } = evaluateAcr(resource, opts.webId, resolved, scope);
+    const todo = [...missing].filter((doc) => !cache.has(doc));
+    if (todo.length === 0) return resolved;
+    for (const doc of todo) {
+      cache.set(doc, sameOrigin(doc, acrUrl) ? await fetchAcr(doc, opts.fetch) : null);
+    }
+  }
+}
+
+const parentOf = (url: string): string | null => {
+  const u = new URL(url);
+  return u.pathname === "/" ? null : new URL(u.pathname.endsWith("/") ? ".." : ".", u).href;
+};
+
+/** One ancestor: its member policies owner-only. `true` when it is the storage root. */
+async function checkAncestor(
+  url: string,
+  opts: { fetch: PodFetch; webId: string },
+  cache: Map<string, SolidDataset | null>,
+): Promise<Result<boolean>> {
+  const expected = "owner-only member policies on every ancestor up to the storage root";
+  let info: Awaited<ReturnType<typeof acp.getResourceInfoWithAcr>>;
+  try {
+    info = await acp.getResourceInfoWithAcr(url, { fetch: opts.fetch });
+  } catch (cause) {
+    return err(unverified(url, expected, `the ancestor could not be read: ${String(cause)}`));
+  }
+  if (!acp.hasAccessibleAcr(info)) {
+    return err(unverified(url, expected, "no readable access control resource"));
+  }
+  const resolved = await resolveAcrReferences(info, opts, "members", cache);
+  const violation = ownerOnly(info, opts.webId, resolved, "members");
+  if (violation) return err(unverified(url, expected, violation));
+  return ok(getLinkedResourceUrlAll(info).type?.includes(PIM.Storage) ?? false);
+}
+
+/**
+ * A resource is only as private as every ancestor's member policies, since ACP
+ * inheritance is recursive. Parent upward, stopping after the pim:Storage root.
+ * ./notes.md#the-ancestor-walk-ends-at-pimstorage-or-fails
+ */
+export async function acpAncestorWalk(
+  url: string,
+  opts: { fetch: PodFetch; webId: string },
+): Promise<Result<null>> {
+  const cache = new Map<string, SolidDataset | null>();
+  for (let current = parentOf(url); current; current = parentOf(current)) {
+    const checked = await checkAncestor(current, opts, cache);
+    if (!checked.ok) return err(checked.error);
+    if (checked.value) return ok(null);
+  }
+  return err(unverified(url, "a pim:Storage root among the ancestors", "none up to the origin"));
 }
 
 /* ------------------------------------------------------- containers, created */
