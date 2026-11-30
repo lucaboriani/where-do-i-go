@@ -1120,23 +1120,39 @@ refusal unchanged, so the WAC path is byte-for-byte as before. `initialiseContai
 and a public member policy above them would reach everything below. This supersedes the "not a
 mechanism branch" rule for ACP containers only; documents still go through `universalAccess`.
 
-## WAC-Allow without public= is silence
+## WAC-Allow without public
 
 solid-client parses `WAC-Allow` into `public: {read:false, ...}` even when the header has no
-`public=` part. ESS sends the owner `user="read control write"` alone (Task 1's
-`owner-head-granted-doc.json`), so a granted document read back as `public read=false` from the
-"server". `readServerPublicAccess` captures the raw header through a wrapping fetch, with no extra
-request, and counts it as server evidence only when it names `public=`. Otherwise the caller falls
-back to the stored rules and says `verifiedBy: "rules"`. The container verify path still uses
-`serverPublicAccess` directly, since it is WAC-only and CSS always sends `public=`.
+`public=` part. What that absence means depends on the mechanism, so `readWacAllow` captures the raw
+header through a wrapping fetch (no extra request), and `serverEvidence` decides:
+
+- **WAC:** an absence means no public modes. CSS 7.2.0 writes `public=` only when the public modes
+  are non-empty (`WacAllowMetadataWriter.js`), so a private document's header has no `public=`, and
+  that is still the server's word: `verifiedBy: "server"`, `read:false`. The earlier version of this note
+  said "CSS always sends `public=`". That was wrong, and it cost private WAC documents their server
+  evidence for one commit.
+- **ACP:** an absence says nothing. ESS sends the owner `user="read control write"` alone, even on a
+  granted document (Task 1's `owner-head-granted-doc.json`), so the caller falls back to the stored
+  rules, `verifiedBy: "rules"`, plus the ancestor walk.
+
+A header that does name `public=` is server evidence on either mechanism, and `getAccess` then skips
+detection.
+
+**This cross-check is load-bearing on WAC.** `universalAccess.setPublicAccess` swallows a failed ACL
+save: `saveUpdatedAcl` (access/wac.mjs) catches it and returns null, and `setPublicAccess`
+(universal/setPublicAccess.mjs) ignores that and returns `getPublicAccess` of the unchanged ACL. A
+failed write is invisible to `applyDocumentPublicRead`, so the WAC-Allow read-back is what catches it.
+Note also that the library updates an existing ACL with PATCH, not PUT.
 
 ## Documents on ACP are walked
 
 On ACP a document's own ACR is not the whole answer: an ancestor's member policy can pass public read
 down. So document `makePublic`/`makePrivate`, `setInheritedPublicRead` and `getAccess`'s rules
-fallback call `walkIfAcp`, which runs `detectMechanism` and then `acpAncestorWalk`. A walk failure
-is an error, never `read:false`. On WAC or an unknown mechanism, nothing is added, so today's result
-stands. ACP without a `webId` is an error.
+fallback detect the mechanism **once per operation** (`detectOnce`; for writes, after the apply
+half so its refusal still comes first) and pass it down. A detection failure is an error, never a
+default: skipping the walk on an unknown mechanism let a failed probe after a revoke return `ok`
+while an ancestor still passed public read down. On ACP, `walkIfAcp` runs `acpAncestorWalk`; a walk
+failure is an error, never `read:false`. ACP without a `webId` is an error.
 
 **No anonymous HEAD in verification.** The decision is not to add one. This module uses only the fetch
 it is handed (`CALLS` asserts it), and that fetch is the owner's session. An anonymous probe would need
@@ -1150,8 +1166,8 @@ denied context, in the manual live check (Task 8).
 For documents WAC makes public through their container's `acl:default`. On WAC it writes nothing
 and reads nothing beyond detection, returning `{ url, governedBy: "container" }`. That is a separate
 shape, so it cannot be mistaken for a verified `read`. On ACP it is the document path above plus
-`governedBy: "own"`. If detection fails, one plain read names a network or HTTP failure
-(`readFailure`). Otherwise the detection's `accessUnverified` stands.
+`governedBy: "own"`, reusing that one detection. If detection fails, one plain read names a network
+or HTTP failure (`readFailure`). Otherwise the detection's `accessUnverified` stands.
 
 ## Blank-node references fail closed
 

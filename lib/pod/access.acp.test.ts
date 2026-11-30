@@ -33,7 +33,7 @@ class FakePod {
   readonly queue = new Map<string, Reply[]>();
   readonly calls: { method: string; url: string }[] = [];
   /** Request bodies, kept apart from `calls` so those stay comparable by method+url. */
-  readonly sent: { method: string; url: string; body: string }[] = [];
+  readonly sent: { method: string; url: string; body: string; status: number }[] = [];
   readonly hooks = new Map<string, (body: string) => void>();
 
   /** Run `fn` when a successful `method url` is served: how a write changes later reads. */
@@ -68,8 +68,10 @@ class FakePod {
     const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
     this.calls.push({ method, url });
     const sentBody = typeof init?.body === "string" ? init.body : "";
-    this.sent.push({ method, url, body: sentBody });
+    const entry = { method, url, body: sentBody, status: 0 };
+    this.sent.push(entry);
     const reply = this.queue.get(`${method} ${url}`)?.shift() ?? this.state.get(`${method} ${url}`);
+    entry.status = reply === "network" ? 0 : (reply?.status ?? 404);
     if (reply === "network") throw new TypeError("fetch failed");
     if (!reply) return new Response(null, { status: 404 });
     if (reply.status < 300) this.hooks.get(`${method} ${url}`)?.(sentBody);
@@ -700,6 +702,44 @@ describe("documents on ACP", () => {
     expect(r.error.found).toContain("pubMembers");
   });
 
+  /** Once the write has been read back, the NEXT request for the ACR HEAD (the mechanism probe) answers 500. */
+  function failProbeAfterWrite(pod: FakePod): void {
+    const write = pod.hooks.get(`PATCH ${ACR2}`)!;
+    pod.on("PATCH", ACR2, (body) => {
+      write(body);
+      let readBack = true;
+      pod.on("GET", ACR2, () => {
+        if (readBack) pod.once("HEAD", ACR2, { status: 500 });
+        readBack = false;
+      });
+    });
+  }
+  const publicParent = (pod: FakePod) => {
+    const publicBody = fixture("container-public-member-acr")[6].response.body;
+    expect(publicBody).toContain("#pubMembers");
+    container(pod, SCRATCH, 5, publicBody); // the parent hands public read to its members
+  };
+
+  it("makePrivate on ACP errs, not ok, when the mechanism probe fails after the write", async () => {
+    const pod = docPod({ granted: true });
+    publicParent(pod);
+    failProbeAfterWrite(pod);
+    const r = await makePrivate(DOC, { fetch: pod.fetch, webId: OWNER });
+
+    expect(patches(pod)).toHaveLength(1);
+    expect(r.ok).toBe(false);
+  });
+
+  it("setInheritedPublicRead(false) on ACP errs, not ok, when the mechanism probe fails after the write", async () => {
+    const pod = docPod({ granted: true });
+    publicParent(pod);
+    failProbeAfterWrite(pod);
+    const r = await setInheritedPublicRead(DOC, false, { fetch: pod.fetch, webId: OWNER });
+
+    expect(patches(pod)).toHaveLength(1);
+    expect(r.ok).toBe(false);
+  });
+
   it("an owner WAC-Allow without public= is not read as public:false", async () => {
     const head = rec("owner-head-granted-doc", "HEAD", DOC).response.headers["wac-allow"];
     expect(head).toBe('user="read control write"'); // the recorded header carries no public=
@@ -755,5 +795,50 @@ describe("setInheritedPublicRead on WAC", () => {
     expect(r).toEqual({ ok: true, value: { url: WDOC, governedBy: "container" } });
     expect(pod.calls).toEqual(twin.calls); // exactly what detection does, nothing more
     expect(pod.calls.filter((c) => c.method !== "GET" && c.method !== "HEAD")).toEqual([]);
+  });
+});
+
+describe("a private WAC document on CSS keeps the server's evidence", () => {
+  const CSS_DOC = `${WAC_URL}private.ttl`;
+  const ACL = `${CSS_DOC}.acl`;
+  const TURTLE = { "content-type": "text/turtle" };
+  // What CSS 7.2.0 really sends for an owner with no public modes: no `public=` at all.
+  const CSS_HEADER = 'user="read write append control"';
+
+  /** A WAC doc nobody but the owner can read; a PUT of its ACL becomes what the next GET returns. */
+  function privateCssDoc(): FakePod {
+    const pod = new FakePod()
+      .put("HEAD", CSS_DOC, {
+        status: 200,
+        headers: { ...TURTLE, link: `<${ACL}>; rel="acl"`, "wac-allow": CSS_HEADER, etag: '"d1"' },
+      })
+      .put("HEAD", ACL, { status: 200, headers: { ...TURTLE, etag: '"a1"' } })
+      .put("GET", ACL, {
+        status: 200,
+        headers: { ...TURTLE, etag: '"a1"' },
+        body: `@prefix acl: <http://www.w3.org/ns/auth/acl#>.
+<${ACL}#owner> a acl:Authorization; acl:agent <${WEBID}>; acl:accessTo <${CSS_DOC}>; acl:mode acl:Read, acl:Write, acl:Append, acl:Control.`,
+      });
+    return pod;
+  }
+  /** solid-client updates a fetched ACL with PATCH; on an already-private doc the stored rules do not change. */
+  const patch = (pod: FakePod) => pod.put("PATCH", ACL, { status: 205 });
+
+  it("getAccess answers read:false from the server, not from the rules", async () => {
+    const r = await getAccess(CSS_DOC, { fetch: privateCssDoc().fetch, webId: WEBID });
+    expect(r).toEqual({
+      ok: true,
+      value: { url: CSS_DOC, read: false, append: false, write: false, verifiedBy: "server" },
+    });
+  });
+
+  it("makePrivate answers read:false verified by the server, and writes only the ACL, by PATCH", async () => {
+    const pod = patch(privateCssDoc());
+    const r = await makePrivate(CSS_DOC, { fetch: pod.fetch, webId: WEBID });
+
+    expect(r).toMatchObject({ ok: true, value: { url: CSS_DOC, read: false, verifiedBy: "server" } });
+    const writes = pod.sent.filter((c) => c.method !== "GET" && c.method !== "HEAD");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ method: "PATCH", url: ACL, status: 205 }); // it succeeded, not swallowed
   });
 });
