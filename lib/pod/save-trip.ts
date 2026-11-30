@@ -37,13 +37,10 @@ export type SaveTripReport = {
   etag?: string | null;
 };
 
-export type SaveTripOptions = {
+type SaveTripBase = {
   fetch: PodFetch;
   trip: Trip;
   podRoot: string;
-  /** Absent means create; present means update, from the read that produced
-   *  the edited state — never a blind PUT (§10). */
-  etag?: string;
   webId?: string;
   now?: () => string;
   /** Step 4 on the edit path only (a create adds no diary row to invalidate).
@@ -51,6 +48,11 @@ export type SaveTripOptions = {
    *  skip, exactly like `runRevalidation`'s hook in save-entry.ts. */
   revalidate?: (tags: string[]) => void | Promise<void>;
 };
+
+/** No etag means create; an etag means update and needs `storedStatus`, the
+ *  status the Pod holds now — see ./notes.md#a-status-change-is-never-a-bare-put */
+export type SaveTripOptions = SaveTripBase &
+  ({ etag?: undefined; storedStatus?: undefined } | { etag: string; storedStatus: Status });
 
 export type ReconcileOptions = {
   fetch: PodFetch;
@@ -135,6 +137,12 @@ export async function saveTrip(opts: SaveTripOptions): Promise<SaveTripReport> {
     recovery: SaveRecovery,
     etag?: string | null,
   ): SaveTripReport => ({ tripUrl: url, completed, failed: { step, error }, recovery, etag });
+
+  const refusal = creating
+    ? stamped.status === "published" && "a trip is created as a draft, then published"
+    : stamped.status !== opts.storedStatus &&
+      "a status change goes through publishTrip/unpublishTrip";
+  if (refusal) return stoppedAt("trip", { kind: "shape", url, issues: [refusal] }, "none");
 
   /* -- step "container": create-only, and BEFORE any document write --------- */
 

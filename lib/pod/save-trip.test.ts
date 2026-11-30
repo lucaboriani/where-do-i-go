@@ -325,6 +325,8 @@ type SaveTripOptions = {
   /** Absent means create; present means update, from the read that produced
    *  the edited state — never a blind PUT (§10). */
   etag?: string;
+  /** Required with `etag`: what the Pod holds now, to detect a status change. */
+  storedStatus?: Status;
   webId?: string;
   now?: () => string;
   revalidate?: (tags: string[]) => void | Promise<void>;
@@ -458,20 +460,26 @@ describe("saveTrip — create, ACL-at-creation", () => {
     if (index.ok) expect(index.value.entries).toEqual([]);
   });
 
-  it("creates a published trip with a public-read container", async () => {
+  it("saveTrip refuses a published create, with no request", async () => {
     const saveTrip = await loadSave();
-    podFake();
+    const pod = podFake();
+    const calls: string[] = [];
 
     const report = await saveTrip({
-      fetch: recordingFetch([]),
+      fetch: recordingFetch(calls),
       trip: baseTrip("published"),
       podRoot: POD_ROOT,
       webId: WEBID,
       now: () => NOW,
     });
 
-    expect(report.failed).toBeUndefined();
-    expect(containerCalls.find((c) => c.url === TRIP_CONTAINER)?.publicChildren).toBe(true);
+    expect(report.failed?.step).toBe("trip");
+    expect(report.failed?.error.kind).toBe("shape");
+    expect(report.completed).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(pod.requests).toEqual([]);
+    expect(containerCalls).toEqual([]);
+    expect(accessCalls).toEqual([]);
   });
 
   it("sets the container's ACL BEFORE PUTting trip.ttl — ACL-at-creation, not after", async () => {
@@ -480,7 +488,7 @@ describe("saveTrip — create, ACL-at-creation", () => {
 
     await saveTrip({
       fetch: recordingFetch([]),
-      trip: baseTrip("published"),
+      trip: baseTrip("draft"),
       podRoot: POD_ROOT,
       webId: WEBID,
       now: () => NOW,
@@ -498,7 +506,7 @@ describe("saveTrip — create, ACL-at-creation", () => {
 
     const report = await saveTrip({
       fetch: recordingFetch([]),
-      trip: baseTrip("published"), // no etag: this is a create
+      trip: baseTrip("draft"), // no etag: this is a create
       podRoot: POD_ROOT,
       webId: WEBID,
       now: () => NOW,
@@ -531,7 +539,7 @@ describe("saveTrip — create, ACL-at-creation", () => {
 
     const report = await saveTrip({
       fetch: recordingFetch([]),
-      trip: baseTrip("published"), // no etag: this is a create
+      trip: baseTrip("draft"), // no etag: this is a create
       podRoot: POD_ROOT,
       webId: WEBID,
       now: () => NOW,
@@ -550,6 +558,28 @@ describe("saveTrip — create, ACL-at-creation", () => {
 });
 
 describe("saveTrip — update, never a blind PUT", () => {
+  it("saveTrip refuses an update whose status differs from storedStatus, with no request", async () => {
+    const saveTrip = await loadSave();
+    const pod = podFake();
+    const calls: string[] = [];
+
+    const report = await saveTrip({
+      fetch: recordingFetch(calls),
+      trip: baseTrip("published"),
+      storedStatus: "draft",
+      podRoot: POD_ROOT,
+      etag: '"trip-v0"',
+      webId: WEBID,
+      now: () => NOW,
+    });
+
+    expect(report.failed?.step).toBe("trip");
+    expect(report.failed?.error.kind).toBe("shape");
+    expect(calls).toEqual([]);
+    expect(pod.requests).toEqual([]);
+    expect(accessCalls).toEqual([]);
+  });
+
   it("a stale etag is reported as a 412 with recovery: refetch, and writes nothing else", async () => {
     const saveTrip = await loadSave();
     const pod = podFake({ failTripPut: 412 });
@@ -557,6 +587,7 @@ describe("saveTrip — update, never a blind PUT", () => {
     const report = await saveTrip({
       fetch: recordingFetch([]),
       trip: baseTrip("published"),
+      storedStatus: "published",
       podRoot: POD_ROOT,
       etag: '"stale"',
       webId: WEBID,
@@ -581,6 +612,7 @@ describe("saveTrip — update, never a blind PUT", () => {
     await saveTrip({
       fetch: recordingFetch([]),
       trip: baseTrip("published"),
+      storedStatus: "published",
       podRoot: POD_ROOT,
       etag: '"trip-v0"',
       webId: WEBID,
@@ -1090,6 +1122,7 @@ describe("saveTrip — the revalidate hook on the edit (update) path (Task 2.3)"
     const report = await saveTrip({
       fetch: recordingFetch([]),
       trip: baseTrip("published"),
+      storedStatus: "published",
       podRoot: POD_ROOT,
       etag: '"trip-v0"',
       webId: WEBID,

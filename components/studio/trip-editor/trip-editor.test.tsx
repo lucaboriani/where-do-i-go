@@ -22,10 +22,16 @@ import type { StudioSessionLike } from "@/lib/studio/session";
 /* ══════════════════════════════════════════════ mock: the three dependencies ══ */
 
 const saveTripMock = vi.hoisted(() => vi.fn());
+const publishTripMock = vi.hoisted(() => vi.fn());
+const unpublishTripMock = vi.hoisted(() => vi.fn());
 const revalidateMock = vi.hoisted(() => vi.fn());
 const usePhotoPipelineMock = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/pod/save-trip", () => ({ saveTrip: saveTripMock }));
+vi.mock("@/lib/pod/save-trip", () => ({
+  saveTrip: saveTripMock,
+  publishTrip: publishTripMock,
+  unpublishTrip: unpublishTripMock,
+}));
 vi.mock("@/lib/studio/revalidate", () => ({ revalidatePublicSite: revalidateMock }));
 vi.mock("@/hooks/studio/use-photo-pipeline", () => ({ usePhotoPipeline: usePhotoPipelineMock }));
 
@@ -139,12 +145,23 @@ describe("TripEditor — renders the fields", () => {
       "End date",
       "Description",
       "Tags",
-      "Status",
       "Cover photo",
     ]) {
       expect(screen.getByLabelText(label), `no control answers to "${label}"`).toBeInTheDocument();
     }
     expect(saveButton()).toBeInTheDocument();
+  });
+
+  it("editor: no Status select when creating", async () => {
+    usePhotoPipelineMock.mockReturnValue({ attachAll: vi.fn() });
+    await renderEditor();
+    expect(screen.queryByLabelText("Status")).not.toBeInTheDocument();
+  });
+
+  it("editor: the Status select is shown when editing — the allow-case", async () => {
+    usePhotoPipelineMock.mockReturnValue({ attachAll: vi.fn() });
+    await renderEditor({ initial: { trip: trip(), etag: '"v1"' } });
+    expect(screen.getByLabelText("Status")).toBeInTheDocument();
   });
 });
 

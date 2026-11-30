@@ -1197,3 +1197,11 @@ Reaching the origin without it, an unreadable ancestor, or one with no accessibl
 Mutation control, 2026-11-30: with `if (url) return ok(null);` as the walk's first line,
 `npx vitest run lib/pod/access.acp.test.ts` gave `Tests 10 failed | 20 passed (30)`. The 10 were every
 `acpAncestorWalk` test, including the passes, since each asserts the reads it made. Reverted -> 30 passed.
+
+## A status change is never a bare PUT
+
+`saveTrip` writes only the trip document, so a status change through it would flip `dy:status`
+without the container ACL, entry ACLs or diary row following. It refuses a create as published
+(a create is a draft, published afterwards) and an update whose status differs from
+`storedStatus`, the status the Pod holds now. The studio hook sends such a change to
+`publishTrip`/`unpublishTrip` instead, which write every field.

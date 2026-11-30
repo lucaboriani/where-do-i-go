@@ -139,23 +139,25 @@ export default function TripEditor({ session, podRoot, initial }: TripEditorProp
           />
         </Field>
 
-        <Field id="trip-status" label="Status">
-          <select
-            id="trip-status"
-            className={CONTROL}
-            value={values.status}
-            onChange={(event) => {
-              const chosen = Status.safeParse(event.target.value);
-              if (chosen.success) form.set.status(chosen.data);
-            }}
-          >
-            {Status.options.map((option) => (
-              <option key={option} value={option}>
-                {option === "draft" ? "Draft" : "Published"}
-              </option>
-            ))}
-          </select>
-        </Field>
+        {editing && (
+          <Field id="trip-status" label="Status">
+            <select
+              id="trip-status"
+              className={CONTROL}
+              value={values.status}
+              onChange={(event) => {
+                const chosen = Status.safeParse(event.target.value);
+                if (chosen.success) form.set.status(chosen.data);
+              }}
+            >
+              {Status.options.map((option) => (
+                <option key={option} value={option}>
+                  {option === "draft" ? "Draft" : "Published"}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
 
         <Field id="trip-cover" label="Cover photo">
           <input

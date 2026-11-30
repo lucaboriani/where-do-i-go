@@ -8,11 +8,11 @@
 import { useState } from "react";
 import { describe } from "@/lib/pod/result";
 import { tripUrl } from "@/lib/pod/read";
-import { saveTrip } from "@/lib/pod/save-trip";
+import { publishTrip, saveTrip, unpublishTrip } from "@/lib/pod/save-trip";
 import { revalidatePublicSite } from "@/lib/studio/revalidate";
 import { SCHEMA_VERSION } from "@/lib/vocab";
-import type { SaveTripReport } from "@/lib/pod/save-trip";
-import type { Trip } from "@/lib/pod/schema";
+import type { PublishTripReport, SaveTripReport } from "@/lib/pod/save-trip";
+import type { Status, Trip } from "@/lib/pod/schema";
 import type { StudioSessionLike } from "@/lib/studio/session";
 import type { TripFormState } from "./use-trip-form";
 
@@ -124,11 +124,44 @@ function announce(report: SaveTripReport, creating: boolean): TripSaveOutcome {
   }
 }
 
+/** A status change's outcome; the step says how much of it landed. */
+function announcePublish(report: PublishTripReport, status: Status): TripSaveOutcome {
+  const failure = report.failed;
+  if (failure === undefined) {
+    return { tone: "ok", text: status === "published" ? "Published." : "Moved to drafts." };
+  }
+  const detail = describe(failure.error);
+  switch (failure.step) {
+    case "trip":
+      return {
+        tone: "problem",
+        text: "The change did not reach your Pod, and nothing there changed. Try again.",
+        detail,
+      };
+    case "acl":
+    case "diary":
+      return {
+        tone: "problem",
+        text:
+          "The trip is saved, but its visibility did not finish changing. Save with the same " +
+          "status — publish again — to complete it.",
+        detail,
+      };
+    case "revalidate":
+      return {
+        tone: "problem",
+        text: "The trip is saved and its status changed. The public site will update shortly.",
+        detail,
+      };
+  }
+}
+
 export function useTripSave({ session, podRoot, initial, values }: TripSaveSeed): TripSave {
   const existing = initial?.trip;
   const [target, setTarget] = useState<TripSaveTarget | null>(
     initial === undefined ? null : { url: tripUrl(podRoot, initial.trip.slug), etag: initial.etag },
   );
+  const [storedStatus, setStoredStatus] = useState<Status>(initial?.trip.status ?? "draft");
   const [saved, setSaved] = useState<Trip | null>(null);
   const [outcome, setOutcome] = useState<TripSaveOutcome | null>(null);
   const [saving, setSaving] = useState(false);
@@ -171,7 +204,7 @@ export function useTripSave({ session, podRoot, initial, values }: TripSaveSeed)
     const trip: Trip = {
       iri: existing?.iri ?? `${tripUrl(podRoot, trimmedSlug)}#it`,
       slug: trimmedSlug,
-      status: values.status,
+      status: creating ? "draft" : values.status,
       schemaVersion: SCHEMA_VERSION,
       name: { value: values.name.trim(), language },
       description:
@@ -193,19 +226,33 @@ export function useTripSave({ session, podRoot, initial, values }: TripSaveSeed)
       modified: existing?.modified,
     };
 
+    const webId = session.info.webId;
+    const changingStatus = etag !== undefined && trip.status !== storedStatus;
+    if (changingStatus && !webId) {
+      setOutcome({ tone: "problem", text: "Sign in again: your WebID is unknown." });
+      return;
+    }
+
     setSaving(true);
-    let report: SaveTripReport;
+    let report: SaveTripReport | PublishTripReport;
+    let message: () => TripSaveOutcome;
     try {
-      report = await saveTrip({
-        // The visitor's own authenticated fetch, never the ambient one
-        // (invariant 4): a trip PUT is a write, and anonymously it is a 401.
-        fetch: session.fetch,
-        trip,
-        podRoot,
-        etag,
-        webId: session.info.webId,
-        revalidate: revalidatePublicSite,
-      });
+      // The visitor's own authenticated fetch, never the ambient one
+      // (invariant 4): a trip PUT is a write, and anonymously it is a 401.
+      const base = { fetch: session.fetch, trip, podRoot, revalidate: revalidatePublicSite };
+      if (etag !== undefined && changingStatus && webId) {
+        const run = trip.status === "published" ? publishTrip : unpublishTrip;
+        const done = await run({ ...base, etag, webId });
+        report = done;
+        message = () => announcePublish(done, trip.status);
+      } else {
+        const done =
+          etag !== undefined
+            ? await saveTrip({ ...base, etag, storedStatus, webId })
+            : await saveTrip({ ...base, webId });
+        report = done;
+        message = () => announce(done, creating);
+      }
     } catch (cause) {
       setOutcome({
         tone: "problem",
@@ -223,9 +270,13 @@ export function useTripSave({ session, podRoot, initial, values }: TripSaveSeed)
     // happened after it — so the next save is an update, with its ETag.
     if (report.completed.includes("trip")) {
       setTarget({ url: report.tripUrl, etag: report.etag ?? null });
+      // An unfinished acl/diary keeps the old status, so a retry re-publishes.
+      if (report.failed?.step !== "acl" && report.failed?.step !== "diary") {
+        setStoredStatus(trip.status);
+      }
       setSaved(trip);
     }
-    setOutcome(announce(report, creating));
+    setOutcome(message());
   }
 
   return { target, addressFixed, outcome, saving, saved, save };
