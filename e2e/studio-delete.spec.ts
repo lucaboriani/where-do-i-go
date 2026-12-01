@@ -43,6 +43,21 @@ test.describe("deleting a trip from the studio", () => {
     expect(top).toBe(0);
   });
 
+  test("studio links gain an underline on hover", async ({ page }) => {
+    await signInAsOwner(page);
+    const newTrip = page.getByRole("link", { name: "New trip" });
+    const tripLink = page.locator("li a[href]").first();
+    await expect(newTrip).toBeVisible();
+    const decoration = (el: typeof newTrip) =>
+      el.evaluate((node) => getComputedStyle(node).textDecorationLine);
+    for (const link of [newTrip, tripLink]) {
+      expect(await decoration(link)).not.toContain("underline");
+      await link.hover();
+      expect(await decoration(link)).toContain("underline");
+      await page.mouse.move(0, 0);
+    }
+  });
+
   test("Esc keeps the trip; Delete removes it from the Pod and the list", async ({
     page,
     request,
