@@ -17,10 +17,11 @@ import type { PodError } from "@/lib/pod/result";
 
 const doc = readFileSync("docs/data-model.md", "utf8");
 const blocks = [...doc.matchAll(/```turtle\n([\s\S]*?)```/g)].map((m) => m[1]);
+const DIARY = blocks[0];
 const TRIP = blocks[1];
 const ENTRY = blocks[2];
 const INDEX = blocks[3];
-if (!TRIP?.includes("dy:Trip") || !ENTRY?.includes("dy:Entry") || !INDEX?.includes("dy:TripIndex")) {
+if (!DIARY?.includes("dy:Diary") || !TRIP?.includes("dy:Trip") || !ENTRY?.includes("dy:Entry") || !INDEX?.includes("dy:TripIndex")) {
   throw new Error("docs/data-model.md §7 blocks not found at the expected index");
 }
 
@@ -81,7 +82,7 @@ const B = "9b3d0e11"; // its second
 const NOW = new Date("2026-12-01T10:00:00Z");
 
 type Logged = { method: string; url: string; headers: Record<string, string>; status: number };
-type PodOptions = { fail?: Record<string, number>; noEtag?: string[] };
+type PodOptions = { fail?: Record<string, number | "network">; noEtag?: string[] };
 
 function fakePod(initial: Record<string, string>, options: PodOptions = {}) {
   const docs = new Map<string, { body: string; etag: string }>();
@@ -107,6 +108,7 @@ function fakePod(initial: Record<string, string>, options: PodOptions = {}) {
   const answer = (request: Request): Response => {
     const { method, url } = request;
     const failure = options.fail?.[`${method} ${url}`];
+    if (failure === "network") return HttpResponse.error();
     if (failure !== undefined) return new HttpResponse(null, { status: failure });
     const held = docs.get(url);
     const ifMatch = request.headers.get("if-match");
@@ -200,6 +202,13 @@ type Mod = {
     podRoot: string;
     tripSlug: string;
     entrySlug: string;
+    revalidate: (tags: string[]) => void | Promise<void>;
+    now?: () => Date;
+  }) => Promise<DeleteReport>;
+  deleteTrip: (opts: {
+    fetch: typeof globalThis.fetch;
+    podRoot: string;
+    tripSlug: string;
     revalidate: (tags: string[]) => void | Promise<void>;
     now?: () => Date;
   }) => Promise<DeleteReport>;
@@ -452,5 +461,353 @@ describe("deleteEntry", () => {
     expect(calls).toBe(2);
     expect(report.failed).toMatchObject({ step: "revalidate" });
     expect(pod.has(ENTRY_URL)).toBe(false);
+  });
+});
+
+/* ------------------------------------------------- deleteEntry: stop paths */
+
+describe("deleteEntry stops honestly, naming the step", () => {
+  const expectUntouched = (pod: ReturnType<typeof fakePod>) => {
+    expect(pod.has(ENTRY_URL)).toBe(true);
+    expect(pod.deletes().filter((d) => d.url === ENTRY_URL)).toEqual([]);
+  };
+
+  it.each([
+    ["a network failure", "network" as const, { kind: "network", url: ENTRY_URL }],
+    ["a 500", 500, { kind: "http", url: ENTRY_URL, status: 500 }],
+  ])("entry read %s -> step entry, nothing written", async (_label, failure, error) => {
+    const pod = fakePod(world(), { fail: { [`GET ${ENTRY_URL}`]: failure } });
+
+    const report = await run(pod);
+
+    expect(report.failed).toMatchObject({ step: "entry", url: ENTRY_URL, error });
+    expect(pod.log.filter((r) => r.method === "PUT" || r.method === "DELETE")).toEqual([]);
+    expectUntouched(pod);
+  });
+
+  it("index read with no ETag -> step index, no PUT, nothing deleted", async () => {
+    const pod = fakePod(world(), { noEtag: [INDEX_URL] });
+
+    const report = await run(pod);
+
+    expect(report.failed).toMatchObject({ step: "index", url: INDEX_URL, error: { kind: "shape", url: INDEX_URL } });
+    expect(pod.log.filter((r) => r.method === "PUT")).toEqual([]);
+    expect(pod.deletes()).toEqual([]);
+    expectUntouched(pod);
+  });
+
+  it("index PUT 412 -> step index, nothing deleted", async () => {
+    const pod = fakePod(world(), { fail: { [`PUT ${INDEX_URL}`]: 412 } });
+
+    const report = await run(pod);
+
+    expect(report.failed).toEqual({ step: "index", url: INDEX_URL, error: { kind: "http", url: INDEX_URL, status: 412 } });
+    expect(pod.deletes()).toEqual([]);
+    expectUntouched(pod);
+  });
+
+  it("a media file DELETE failing -> step media, the entry still present", async () => {
+    const file = `${MEDIA}${A}/web.webp`;
+    const pod = fakePod(world(), { fail: { [`DELETE ${file}`]: 500 } });
+
+    const report = await run(pod);
+
+    expect(report.failed).toEqual({ step: "media", url: file, error: { kind: "http", url: file, status: 500 } });
+    expect(pod.has(file)).toBe(true);
+    expect(pod.has(`${MEDIA}${A}/`)).toBe(true);
+    expectUntouched(pod);
+  });
+});
+
+/* ---------------------------------------------------------------- deleteTrip */
+
+const DIARY_URL = `${POD}travel/diary.ttl`;
+const TRIP_URL = `${TRIP_DIR}trip.ttl`;
+const TRIP_IRI = `${TRIP_URL}#it`;
+const TRACK_URL = `${TRIP_DIR}track.geojson`;
+const ENTRIES_DIR = `${TRIP_DIR}entries/`;
+const DRAFT_SLUG = "2026-04-02-draft";
+const DRAFT_URL = `${ENTRIES_DIR}${DRAFT_SLUG}.ttl`;
+const COVER = "c0ffee00";
+const PATAGONIA_IRI = `${POD}travel/trips/2025-patagonia/trip.ttl#it`;
+
+/** A published trip with a cover, a track, its index, a published entry
+ *  (photo A) and a draft entry (photo B); the diary lists it and patagonia. */
+function tripWorld(extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    [DIARY_URL]: DIARY,
+    [TRIP_URL]: tripTtl(TRIP_SLUG, COVER),
+    [TRACK_URL]: '{"type":"FeatureCollection","features":[]}',
+    [INDEX_URL]: INDEX,
+    [ENTRY_URL]: entryTtl(ENTRY_SLUG, [A]),
+    [DRAFT_URL]: entryTtl(DRAFT_SLUG, [B], { draft: true }),
+    [`${MEDIA}${A}/web.webp`]: "a-web",
+    [`${MEDIA}${A}/thumb.webp`]: "a-thumb",
+    [`${MEDIA}${B}/web.webp`]: "b-web",
+    [`${MEDIA}${B}/thumb.webp`]: "b-thumb",
+    [`${MEDIA}${COVER}/web.webp`]: "cover",
+    ...extra,
+  };
+}
+
+async function runTrip(pod: ReturnType<typeof fakePod>, revalidate = pod.revalidate) {
+  const { deleteTrip } = await load();
+  return deleteTrip({ fetch: podFetch, podRoot: POD, tripSlug: TRIP_SLUG, revalidate, now: () => NOW });
+}
+
+const sorted = (xs: string[]) => [...xs].sort();
+const diaryTriple = (iri: string) => `N|${POD}travel/diary.ttl#it N|${DY.trip} N|${iri}`;
+
+/** Everything under the trip, and the trip, gone from the Pod. */
+function expectTripGone(pod: ReturnType<typeof fakePod>, entries: string[]) {
+  for (const url of [TRIP_URL, TRIP_DIR, INDEX_URL, TRACK_URL, ENTRIES_DIR, ...entries]) {
+    expect(pod.has(url), url).toBe(false);
+  }
+}
+
+describe("deleteTrip", () => {
+  it("unlists, drops the index, revalidates, then entries+media, then the rest — in that order", async () => {
+    const pod = fakePod(tripWorld());
+    const diaryEtag = pod.etagOf(DIARY_URL);
+    const tripEtag = pod.etagOf(TRIP_URL);
+    const entryEtags = [pod.etagOf(ENTRY_URL), pod.etagOf(DRAFT_URL)];
+    // The premise: the diary does list this trip, and patagonia beside it.
+    expect(triples(DIARY, DIARY_URL)).toContain(diaryTriple(TRIP_IRI));
+
+    const report = await runTrip(pod);
+
+    expect(report.failed).toBeNull();
+    if (report.failed !== null) return;
+    expect(sorted(report.deletedEntries)).toEqual(sorted([ENTRY_URL, DRAFT_URL]));
+    expect(report.mediaKept).toBe(false);
+
+    const at = (method: string, url: string) => pod.log.findIndex((r) => r.method === method && r.url === url);
+    const diaryPut = at("PUT", DIARY_URL);
+    expect(diaryPut).toBeGreaterThan(-1);
+    expect(pod.log[diaryPut].headers["if-match"]).toBe(diaryEtag);
+    const after = triples(pod.puts.get(DIARY_URL) ?? "", DIARY_URL);
+    expect(after).not.toContain(diaryTriple(TRIP_IRI));
+    expect(after).toContain(diaryTriple(PATAGONIA_IRI));
+
+    const indexDelete = at("DELETE", INDEX_URL);
+    expect(indexDelete).toBeGreaterThan(diaryPut);
+    const firstRevalidate = pod.log.findIndex((r) => r.method === "REVALIDATE");
+    expect(firstRevalidate).toBeGreaterThan(indexDelete);
+    expect(pod.revalidated[0]).toEqual([TAGS.diary, TAGS.trip(TRIP_SLUG)]);
+
+    // Each entry: its media emptied and gone before it, it under its read's ETag.
+    for (const [i, [url, h]] of ([[ENTRY_URL, A], [DRAFT_URL, B]] as const).entries()) {
+      const del = at("DELETE", url);
+      expect(del, url).toBeGreaterThan(firstRevalidate);
+      expect(pod.log[del].headers["if-match"]).toBe(entryEtags[i]);
+      expect(at("DELETE", `${MEDIA}${h}/`)).toBeGreaterThan(firstRevalidate);
+      expect(at("DELETE", `${MEDIA}${h}/`)).toBeLessThan(del);
+      expect(pod.has(`${MEDIA}${h}/`)).toBe(false);
+    }
+
+    const tail = [
+      at("DELETE", ENTRIES_DIR),
+      at("DELETE", TRACK_URL),
+      at("DELETE", `${MEDIA}${COVER}/`),
+      at("DELETE", TRIP_URL),
+      at("DELETE", TRIP_DIR),
+    ];
+    for (const i of tail) expect(i).toBeGreaterThan(Math.max(at("DELETE", ENTRY_URL), at("DELETE", DRAFT_URL)));
+    expect(tail).toEqual([...tail].sort((x, y) => x - y));
+    expect(pod.log[tail[3]].headers["if-match"]).toBe(tripEtag);
+    expect(pod.log.at(-1)?.method).toBe("REVALIDATE");
+
+    expect(pod.revalidated).toHaveLength(2);
+    expect(sorted(pod.revalidated[1])).toEqual(
+      sorted([TAGS.diary, TAGS.trip(TRIP_SLUG), TAGS.entry(TRIP_SLUG, ENTRY_SLUG), TAGS.entry(TRIP_SLUG, DRAFT_SLUG)]),
+    );
+    expectTripGone(pod, [ENTRY_URL, DRAFT_URL]);
+    expect(pod.has(`${MEDIA}${COVER}/`)).toBe(false);
+    expect(pod.has(DIARY_URL)).toBe(true);
+    expectNoBlindDocumentDelete(pod);
+  });
+
+  it("removes a draft trip's stale diary row too", async () => {
+    const draftTrip = mutate(tripTtl(TRIP_SLUG, COVER), "dy:status          dy:Published", "dy:status          dy:Draft");
+    const pod = fakePod(tripWorld({ [TRIP_URL]: draftTrip }));
+
+    const report = await runTrip(pod);
+
+    expect(report.failed).toBeNull();
+    const after = triples(pod.puts.get(DIARY_URL) ?? "", DIARY_URL);
+    expect(after).not.toContain(diaryTriple(TRIP_IRI));
+    expect(after).toContain(diaryTriple(PATAGONIA_IRI));
+    expectTripGone(pod, [ENTRY_URL, DRAFT_URL]);
+  });
+
+  it("writes no diary when the trip is not listed", async () => {
+    const unlisted = mutate(DIARY, "<trips/2026-japan/trip.ttl#it> ,\n", "");
+    const pod = fakePod(tripWorld({ [DIARY_URL]: unlisted }));
+
+    const report = await runTrip(pod);
+
+    expect(report.failed).toBeNull();
+    expect(pod.log.filter((r) => r.method === "PUT")).toEqual([]);
+    expectTripGone(pod, [ENTRY_URL, DRAFT_URL]);
+  });
+
+  it("keeps the cover when another trip's entry uses it (RF1)", async () => {
+    const other = `${POD}travel/trips/2025-patagonia/`;
+    const pod = fakePod(
+      tripWorld({
+        [`${other}trip.ttl`]: tripTtl("2025-patagonia", "d00d0001"),
+        [`${other}entries/2025-11-02-ushuaia.ttl`]: entryTtl("2025-11-02-ushuaia", [COVER]),
+      }),
+    );
+
+    const report = await runTrip(pod);
+
+    expect(report).toMatchObject({ failed: null, mediaKept: false });
+    expect(pod.has(`${MEDIA}${COVER}/web.webp`)).toBe(true);
+    expect(pod.mediaDeletes().filter((d) => d.url.includes(COVER))).toEqual([]);
+    // The allow-case: unshared media did go.
+    for (const h of [A, B]) expect(pod.has(`${MEDIA}${h}/`)).toBe(false);
+    expectTripGone(pod, [ENTRY_URL, DRAFT_URL]);
+  });
+
+  it("revalidates 25 entries in batches of at most 20", async () => {
+    const slugs = Array.from({ length: 25 }, (_, i) => `2026-04-01-e${String(i + 1).padStart(2, "0")}`);
+    const many = Object.fromEntries(
+      slugs.map((s, i) => [`${ENTRIES_DIR}${s}.ttl`, entryTtl(s, [`fa${String(i).padStart(6, "0")}`])]),
+    );
+    const base = tripWorld();
+    delete base[ENTRY_URL];
+    delete base[DRAFT_URL];
+    const pod = fakePod({ ...base, ...many });
+
+    const report = await runTrip(pod);
+
+    expect(report.failed).toBeNull();
+    if (report.failed !== null) return;
+    expect(report.deletedEntries).toHaveLength(25);
+    const finals = pod.revalidated.slice(1);
+    expect(finals.map((t) => t.length)).toEqual([20, 7]);
+    expect(sorted(finals.flat())).toEqual(
+      sorted([TAGS.diary, TAGS.trip(TRIP_SLUG), ...slugs.map((s) => TAGS.entry(TRIP_SLUG, s))]),
+    );
+    expectTripGone(pod, Object.keys(many));
+  });
+
+  it("completes when entries/ is already gone", async () => {
+    const base = tripWorld();
+    delete base[ENTRY_URL];
+    delete base[DRAFT_URL];
+    const pod = fakePod(base);
+    expect(pod.has(ENTRIES_DIR)).toBe(false);
+
+    const report = await runTrip(pod);
+
+    expect(report).toEqual({ failed: null, deletedEntries: [], mediaKept: false });
+    expectTripGone(pod, []);
+  });
+
+  it("completes when there is no diary at all, writing none", async () => {
+    const base = tripWorld();
+    delete base[DIARY_URL];
+    const pod = fakePod(base);
+
+    const report = await runTrip(pod);
+
+    expect(report.failed).toBeNull();
+    expect(pod.log.filter((r) => r.method === "PUT")).toEqual([]);
+    expectTripGone(pod, [ENTRY_URL, DRAFT_URL]);
+  });
+
+  it("is idempotent: a second run succeeds and changes nothing (RF2)", async () => {
+    const pod = fakePod(tripWorld());
+    expect((await runTrip(pod)).failed).toBeNull();
+    const firstRun = pod.log.length;
+
+    const again = await runTrip(pod);
+
+    expect(again.failed).toBeNull();
+    const second = pod.log.slice(firstRun);
+    expect(second.filter((r) => r.method === "PUT")).toEqual([]);
+    expect(second.filter((r) => r.method === "DELETE" && r.status !== 404)).toEqual([]);
+  });
+
+  it("stops at entry when an entry DELETE fails the precondition; the index is already gone", async () => {
+    const pod = fakePod(tripWorld(), { fail: { [`DELETE ${ENTRY_URL}`]: 412 } });
+
+    const report = await runTrip(pod);
+
+    expect(report.failed).toEqual({ step: "entry", url: ENTRY_URL, error: { kind: "http", url: ENTRY_URL, status: 412 } });
+    expect(pod.has(INDEX_URL)).toBe(false);
+    expect(pod.deletes().filter((d) => d.url === TRIP_URL || d.url === TRIP_DIR)).toEqual([]);
+    expect(pod.has(TRIP_URL)).toBe(true);
+    expect(pod.has(ENTRY_URL)).toBe(true);
+  });
+
+  it.each([
+    ["a 500", { fail: { [`GET ${TRIP_URL}`]: 500 } }, { kind: "http", url: TRIP_URL, status: 500 }],
+    ["no ETag", { noEtag: [TRIP_URL] }, { kind: "shape", url: TRIP_URL }],
+  ])("stops at trip on a trip read with %s, writing nothing", async (_label, options, error) => {
+    const pod = fakePod(tripWorld(), options as PodOptions);
+
+    const report = await runTrip(pod);
+
+    expect(report.failed).toMatchObject({ step: "trip", url: TRIP_URL, error });
+    expect(pod.log.filter((r) => ["PUT", "DELETE", "REVALIDATE"].includes(r.method))).toEqual([]);
+    expect(pod.has(TRIP_URL)).toBe(true);
+  });
+
+  it("stops at diary when the diary write fails, deleting nothing", async () => {
+    const pod = fakePod(tripWorld(), { fail: { [`PUT ${DIARY_URL}`]: 412 } });
+
+    const report = await runTrip(pod);
+
+    expect(report.failed).toMatchObject({ step: "diary", error: { kind: "http", status: 412 } });
+    expect(pod.deletes()).toEqual([]);
+  });
+
+  it("stops at index when entries.ttl cannot be deleted, deleting no entry", async () => {
+    const pod = fakePod(tripWorld(), { fail: { [`DELETE ${INDEX_URL}`]: 500 } });
+
+    const report = await runTrip(pod);
+
+    expect(report.failed).toMatchObject({ step: "index", url: INDEX_URL, error: { kind: "http", status: 500 } });
+    expect(pod.deletes().filter((d) => d.url !== INDEX_URL)).toEqual([]);
+  });
+
+  it("stops at entries when an entry cannot be read for the scan, deleting no entry or media", async () => {
+    const pod = fakePod(tripWorld(), { fail: { [`GET ${ENTRY_URL}`]: 500 } });
+
+    const report = await runTrip(pod);
+
+    expect(report.failed).toMatchObject({ step: "entries", url: ENTRY_URL, error: { kind: "http", status: 500 } });
+    expect(pod.deletes().filter((d) => d.url.startsWith(ENTRIES_DIR) || d.url.startsWith(MEDIA))).toEqual([]);
+    expect(pod.has(ENTRY_URL)).toBe(true);
+    expect(pod.has(DRAFT_URL)).toBe(true);
+  });
+
+  it("still deletes the whole trip when one entry is malformed, and says media was kept", async () => {
+    const pod = fakePod(tripWorld({ [DRAFT_URL]: "@prefix this is not turtle <<<" }));
+
+    const report = await runTrip(pod);
+
+    expect(report.failed).toBeNull();
+    if (report.failed !== null) return;
+    expect(sorted(report.deletedEntries)).toEqual(sorted([ENTRY_URL, DRAFT_URL]));
+    expect(report.mediaKept).toBe(true);
+    expectTripGone(pod, [ENTRY_URL, DRAFT_URL]);
+    expectNoBlindDocumentDelete(pod);
+  });
+
+  it("ignores a throwing first revalidate but reports the final one", async () => {
+    const pod = fakePod(tripWorld());
+    let calls = 0;
+    const report = await runTrip(pod, () => {
+      calls++;
+      throw new Error("revalidate down");
+    });
+
+    expect(calls).toBe(2);
+    expect(report.failed).toMatchObject({ step: "revalidate" });
+    expectTripGone(pod, [ENTRY_URL, DRAFT_URL]);
   });
 });
