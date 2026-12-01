@@ -130,11 +130,12 @@ function EntryRow({
 }) {
   return (
     <li className="border-b border-hairline py-3">
-      <p>
+      <h4 className="text-lg">
         <Link href={`/studio/trips/${tripSlug}/${row.slug}`}>{row.title}</Link>
-        {" — "}
-        {/* Matches trips-list.tsx's own word for the same Status value.
-            ./notes.md#the-status-word-is-published-or-draft-matching-trips-list */}
+      </h4>
+      {/* Matches trips-list.tsx's own word for the same Status value.
+          ./notes.md#the-status-word-is-published-or-draft-matching-trips-list */}
+      <p className="text-muted-foreground">
         <span>{row.status === "published" ? "Published" : "Draft"}</span>
       </p>
       <div className="mt-1 flex flex-wrap items-center gap-2">

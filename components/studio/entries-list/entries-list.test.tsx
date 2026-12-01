@@ -247,14 +247,14 @@ describe("EntriesList", () => {
     expect(links).toContain(`/studio/trips/${TRIP_SLUG}/new-entry`);
   });
 
-  it("shows each entry's title as an h3 holding the link to the entry", async () => {
+  it("shows each entry's title as an h4 holding the link to the entry", async () => {
     await podWith([{ slug: "arrival", headline: "Arrival day", status: "published" }]);
     const EntriesList = await loadEntriesList();
     render(
       <EntriesList session={fakeSession()} podRoot={POD} tripSlug={TRIP_SLUG} tripStatus="published" />,
     );
 
-    const heading = await screen.findByRole("heading", { level: 3, name: "Arrival day" });
+    const heading = await screen.findByRole("heading", { level: 4, name: "Arrival day" });
     expect(within(heading).getByRole("link")).toHaveAttribute(
       "href",
       `/studio/trips/${TRIP_SLUG}/arrival`,
