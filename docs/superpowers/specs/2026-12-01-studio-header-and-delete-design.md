@@ -9,8 +9,8 @@ the app. Add delete for trips and entries, and tidy the studio chrome into a fix
 
 ## Goals
 
-1. **Studio header**, fixed to the top. Left: site title, with `Signed in as <webId>` beneath.
-   Right: Sign out.
+1. **Studio header**, pinned to the top. Left: site title, with `Signed in as <webId>` beneath
+   (owner only). Right: Sign out.
 2. **Delete a trip** from its row in the trips list, after a confirm dialog. Cascades: every entry,
    their photos, the index, the trip, its container.
 3. **Delete an entry** from its row in the entries list, same dialog.
@@ -36,9 +36,11 @@ Delete inside the editors; undo or a trash; bulk delete.
 
 ### Header — `components/studio/studio-header/`
 
-- Fixed top, full width, theme tokens. Content below gets top padding so nothing hides under it.
-- Shown in both signed-in states (owner, not-owner); restoring and signed-out show the title only.
-- The `Signed in as …` line moves here unchanged in wording — `e2e/solid-login.spec.ts` asserts it.
+- Pinned to the top while scrolling (`sticky top-0` — no guessed content offset), full width,
+  theme tokens.
+- `Signed in as …` shows **for the owner only** (it is the e2e owner/not-owner discriminator,
+  `e2e/media-pipeline-helpers.ts`); Sign out shows for owner and not-owner. Restoring and
+  signed-out show the title only. Wording unchanged.
 - Long WebIDs truncate; must pass `studio-responsive.spec.ts` at phone width.
 
 ### Dialog — `ConfirmDialog`
@@ -50,18 +52,23 @@ Delete inside the editors; undo or a trash; bulk delete.
 
 ### Pod — `lib/pod/delete.ts` (studio-only, fenced like `write.ts`)
 
-- `deleteEntry`: if published, remove it from `entries.ttl` first (recompute count/bbox as the
-  index writer does); then DELETE the entry resource; then each photo's media container
-  (`web.*`, `thumb.*`, the container).
-- `deleteTrip`: if published, remove its `dy:trip` row from `diary.ttl` first; then `deleteEntry`
-  for each entry enumerated from `entries/`; then `entries/`, `entries.ttl`, `track.geojson` if
-  present, `trip.ttl`, and the trip container.
-- Hide-first ordering: a delete that stops part-way leaves something unlisted, never a listed
-  thing that 404s.
-- `If-Match` with the read ETag where one was read. **404 counts as done**, so re-running after a
-  failure resumes.
-- Returns a report: done, or the first failure plus what remains. Never throws to the UI.
-- Revalidates the public site on completion; clears any local draft of a deleted entry.
+- **Media is content-addressed and shared** (`lib/media/upload.ts`: one hash folder per image,
+  reused across entries and trip covers). Owner decision 2026-12-01 (option A): before deleting
+  any photo, scan every trip cover and entry photo in the Pod, excluding what is being deleted,
+  and keep any media still referenced. If the scan cannot read something, keep all candidate
+  media (fail closed) and say so.
+- `deleteEntry`: remove its row from `entries.ttl` → revalidate → unused media → the entry.
+- `deleteTrip`: remove its `dy:trip` row from `diary.ttl` → delete `entries.ttl` → revalidate →
+  each entry (unused media, then the entry) → `entries/`, `track.geojson`, the cover if unused →
+  `trip.ttl` → the trip container → revalidate diary, trip and every entry tag.
+- Hide-first ordering, with a revalidate right after hiding: a delete that stops part-way
+  leaves something unlisted on the Pod *and* in the public cache, never a listed thing that 404s.
+- Every document DELETE carries `If-Match` (from the read, or a `HEAD` just before); only
+  containers go unconditional (non-empty ones refuse with 409). **404 counts as done**, so
+  re-running after a failure resumes.
+- Returns a report: done, or the first failure. Never throws to the UI.
+- Clears any local draft of a deleted entry.
+- Unreadable ("skipped") trips get no Delete button — out of scope.
 - Access resources (WAC `.acl`, ACP ACR) are auxiliary and go with their resource; no
   `access.ts` change expected — verify on CSS integration.
 
