@@ -149,6 +149,26 @@ async function deleteMediaOf(
     if (unused.has(c)) await deleteMediaContainer(fetch, c);
 }
 
+/** Delete the media containers of `urls` that no trip cover or entry photo uses.
+ *  Incomplete scan: nothing deleted, `kept`. Never throws. ./notes.md#deleting */
+export async function pruneUnusedMedia(
+  fetch: PodFetch,
+  podRoot: string,
+  urls: readonly string[],
+): Promise<{ ok: true; deleted: string[]; kept: boolean } | { ok: false; error: PodError }> {
+  try {
+    const list = [...urls];
+    const unused = await unusedMedia(fetch, podRoot, list, []);
+    if (unused === null) return { ok: true, deleted: [], kept: true };
+    await deleteMediaOf(fetch, podRoot, list, unused);
+    return { ok: true, deleted: [...unused], kept: false };
+  } catch (cause) {
+    if (cause instanceof Stop) return { ok: false, error: cause.error };
+    const message = cause instanceof Error ? cause.message : String(cause);
+    return { ok: false, error: { kind: "network", url: podRoot, message } };
+  }
+}
+
 /** Remove the entry's row from `entries.ttl`. No index, or no row: no write. */
 async function unlistEntry(opts: DeleteEntryOptions, url: string): Promise<void> {
   const indexUrl = tripIndexUrl(opts.podRoot, opts.tripSlug);

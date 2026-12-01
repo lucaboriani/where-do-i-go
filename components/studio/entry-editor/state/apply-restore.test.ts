@@ -30,6 +30,7 @@ const opened: EntryFormState = {
   occurredAuthor: { kind: "nobody" },
   offsetAuthor: { kind: "nobody" },
   offsetGuess: false,
+  removedPhotoUrls: [],
 };
 
 /** An edit, as `EntryEditor` seeds it: the place text is the entry's. */

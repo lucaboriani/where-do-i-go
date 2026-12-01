@@ -6,7 +6,7 @@ Every other layer depends on this document. Treat predicate names as frozen once
 ships: changing them later means migrating live Pods that you may not control, because other
 people will have deployed this app against their own data.
 
-Revision 7. See §14 for what changed and why.
+Revision 8. See §14 for what changed and why.
 
 ---
 
@@ -961,6 +961,9 @@ Rules:
   names a deletable container. Anything else — another host, a query, a fragment, a deeper path
   — is never a candidate.
 - An unreadable entry is still deleted, but its media is kept: its photos cannot be known.
+- **Photos removed in an edit:** their media is pruned only after a fully successful save, with
+  the same reference scan (an empty skip list) and the same `If-Match` rules. A failed save or an
+  incomplete scan keeps everything for the next save.
 
 ---
 
@@ -1096,6 +1099,12 @@ provider — it needs a deployed origin — so the login flow phase 2 ships is n
 end to end.
 
 ## 14. Change log
+
+**Revision 8** prunes the media of photos removed in an edit (§10 *Deleting*) and changes
+nothing else.
+
+- After a fully successful save only; the same reference scan and `If-Match` rules as a delete.
+  **No predicate, class, datatype or container changed.**
 
 **Revision 7** adds the delete protocol (§10 *Deleting*) and changes nothing else.
 

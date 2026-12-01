@@ -6,6 +6,7 @@
 
 import { useState } from "react";
 import { documentUrlOf } from "@/lib/pod/entry-model";
+import { pruneUnusedMedia } from "@/lib/pod/delete";
 import { describe } from "@/lib/pod/result";
 import { saveEntry } from "@/lib/pod/save-entry";
 import { placeFor, placeTextOf } from "@/lib/studio/place/place";
@@ -77,7 +78,35 @@ function entryUrlIn(trip: EditorTrip, slug: string): string {
   return `${container}${encodeURIComponent(slug)}.ttl`;
 }
 
+/** The removed URLs safe to prune now: none while a pick is in flight, and
+ *  never one a ready slot still holds: ./notes.md#pruning-after-a-save */
+function prunable(sections: readonly SectionDraft[], removed: readonly string[]): string[] {
+  const slots = sections.flatMap((section) => section.slots);
+  if (slots.some((slot) => slot.state === "decoding" || slot.state === "uploading")) return [];
+  const held = new Set(
+    attachedOf(slots).flatMap((photo) => [photo.contentUrl, photo.thumbnailUrl]),
+  );
+  return removed.filter((url) => !held.has(url));
+}
+
+/** Deletes the removed photos' files; `false` keeps the list for the next save.
+ *  A throw counts as a failure: the save itself already succeeded. */
+async function pruned(
+  session: StudioSessionLike,
+  podRoot: string,
+  urls: readonly string[],
+  onPruned: (urls: readonly string[]) => void,
+): Promise<boolean> {
+  if (urls.length === 0) return true;
+  const result = await pruneUnusedMedia(session.fetch, podRoot, urls).catch(() => null);
+  if (result === null || !result.ok || result.kept) return false;
+  onPruned(urls);
+  return true;
+}
+
 /* ══════════════════════════════════════════════════ what the owner is told ══ */
+
+export const PRUNE_NOTE = "Saved. Some removed photos could not be cleaned from your Pod.";
 
 /** The result of a save, in the two roles that ANNOUNCE it — `status` for news,
  *  `alert` for a decision: ./notes.md#six-outcomes-six-things-to-say */
@@ -200,13 +229,17 @@ export interface EntrySaveSeed {
   /** Absent means CREATE. Present means EDIT, and its `etag` is the one from
    *  THE READ THAT PRODUCED THIS STATE (§10). */
   initial: { entry: Entry; etag: string | null } | undefined;
-  /** The nineteen values the form is. */
+  /** The twenty values the form is. */
   values: EntryFormState;
   /** The fifteen the draft is — the SAME object `useEntryDraft` was given, so
    *  that what `settle` is told was sent is what the entry was built from. */
   text: DraftText;
   /** §9 steps 1–3, delegated whole: ./use-settings-gate.ts */
   fuzzed: (point: { lat: number; long: number }) => EntryPlace["geo"];
+  /** Where the removed photos' media containers live. */
+  podRoot: string;
+  /** The removed URLs whose files are gone; the form stops tracking them. */
+  onPruned: (urls: readonly string[]) => void;
 }
 
 export interface EntrySave {
@@ -234,6 +267,8 @@ export function useEntrySave({
   values,
   text,
   fuzzed,
+  podRoot,
+  onPruned,
 }: EntrySaveSeed): EntrySave {
   const existing = initial?.entry;
   const {
@@ -270,6 +305,8 @@ export function useEntrySave({
     // The previous result stops being true the moment a new save starts, and
     // leaving it up would also let a caller mistake it for this save's.
     setOutcome(null);
+    // Snapshot at Save: a photo removed mid-save waits for the next one.
+    const removed = prunable(values.sections, values.removedPhotoUrls);
 
     /** A TITLE OVER NOTHING IS STILL NOTHING TO SAVE: `sectionsFor` below would
      *  otherwise drop every section and hand `saveEntry` an empty list with no
@@ -368,6 +405,7 @@ export function useEntrySave({
 
     setSaving(true);
     let report: SaveEntryReport;
+    let pruneNote = false;
     try {
       report = await saveEntry({
         // The visitor's own authenticated fetch, and never the ambient one:
@@ -384,6 +422,10 @@ export function useEntrySave({
         revalidate: revalidatePublicSite,
         now: () => stamp,
       });
+      // Only after a FULL success; `saving` holds through it: ./notes.md#pruning-after-a-save
+      if (report.failed === undefined && !(await pruned(session, podRoot, removed, onPruned))) {
+        pruneNote = true;
+      }
     } catch (cause) {
       /** Reaching here means something threw where nothing is meant to, so what
        *  reached the Pod is UNKNOWN rather than failed:
@@ -411,7 +453,8 @@ export function useEntrySave({
       // dropping it. See the note on `provenance`.
       setProvenance({ created, datePublished });
     }
-    setOutcome(announce(report, status));
+    const announced = announce(report, status);
+    setOutcome(pruneNote ? { ...announced, text: `${announced.text} ${PRUNE_NOTE}` } : announced);
   }
   return { target, addressFixed, outcome, saving, save };
 }

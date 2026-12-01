@@ -45,7 +45,10 @@ function props(over: Partial<SectionsFieldProps> = {}): SectionsFieldProps {
     onAdd: vi.fn(),
     onRemove: vi.fn(),
     onMove: vi.fn(),
+    busy: false,
     onPicked: vi.fn(),
+    onRemovePhoto: vi.fn(),
+    onMovePhoto: vi.fn(),
     ...over,
   };
 }
@@ -181,7 +184,7 @@ describe("the section list's add / remove / reorder controls", () => {
     const wired = props();
     render(<SectionsField {...wired} />);
 
-    fireEvent.click(within(sectionCard(2)).getByRole("button", { name: /remove/i }));
+    fireEvent.click(within(sectionCard(2)).getByRole("button", { name: /remove section/i }));
 
     expect(wired.onRemove).toHaveBeenCalledWith("s-afternoon");
     expect(wired.onRemove).not.toHaveBeenCalledWith("s-morning");
@@ -191,8 +194,8 @@ describe("the section list's add / remove / reorder controls", () => {
     const wired = props();
     render(<SectionsField {...wired} />);
 
-    fireEvent.click(within(sectionCard(1)).getByRole("button", { name: /move.*down/i }));
-    fireEvent.click(within(sectionCard(2)).getByRole("button", { name: /move.*up/i }));
+    fireEvent.click(within(sectionCard(1)).getByRole("button", { name: /move section down/i }));
+    fireEvent.click(within(sectionCard(2)).getByRole("button", { name: /move section up/i }));
 
     expect(wired.onMove).toHaveBeenCalledWith("s-morning", "down");
     expect(wired.onMove).toHaveBeenCalledWith("s-afternoon", "up");
@@ -201,13 +204,13 @@ describe("the section list's add / remove / reorder controls", () => {
   it("disables the first section's move-up and the last section's move-down", () => {
     render(<SectionsField {...props()} />);
 
-    expect(within(sectionCard(1)).getByRole("button", { name: /move.*up/i })).toBeDisabled();
-    expect(within(sectionCard(2)).getByRole("button", { name: /move.*down/i })).toBeDisabled();
+    expect(within(sectionCard(1)).getByRole("button", { name: /move section up/i })).toBeDisabled();
+    expect(within(sectionCard(2)).getByRole("button", { name: /move section down/i })).toBeDisabled();
 
     // THE ALLOW-CASE: the two ends' OTHER direction stays live, so this is a
     // rule about position and not a blanket disable that would pass the two
     // assertions above for the wrong reason.
-    expect(within(sectionCard(1)).getByRole("button", { name: /move.*down/i })).not.toBeDisabled();
-    expect(within(sectionCard(2)).getByRole("button", { name: /move.*up/i })).not.toBeDisabled();
+    expect(within(sectionCard(1)).getByRole("button", { name: /move section down/i })).not.toBeDisabled();
+    expect(within(sectionCard(2)).getByRole("button", { name: /move section up/i })).not.toBeDisabled();
   });
 });

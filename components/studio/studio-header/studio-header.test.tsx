@@ -49,4 +49,16 @@ describe("StudioHeader", () => {
     renderHeader({ canSignOut: false });
     expect(screen.queryAllByRole("button", { name: /sign out/i })).toHaveLength(0);
   });
+
+  it("links to /studio as Trips, inside the banner, when canSignOut", () => {
+    renderHeader({ canSignOut: true });
+    const link = screen.getByRole("link", { name: "Trips" });
+    expect(screen.getByRole("banner")).toContainElement(link);
+    expect(link).toHaveAttribute("href", "/studio");
+  });
+
+  it("renders no Trips link when canSignOut is false", () => {
+    renderHeader({ canSignOut: false });
+    expect(screen.queryAllByRole("link", { name: "Trips" })).toHaveLength(0);
+  });
 });

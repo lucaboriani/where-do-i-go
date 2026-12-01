@@ -1,5 +1,5 @@
 /**
- * The nineteen values the form IS, as one `useReducer`, plus the named callbacks
+ * The twenty values the form IS, as one `useReducer`, plus the named callbacks
  * the five field groups get instead of `dispatch`.
  * components/studio/entry-editor/state/notes.md#guard-inside-the-transition
  */
@@ -88,6 +88,8 @@ export function initialEntryFormState({ existing, tripIris }: EntryFormSeed): En
     /** §11.5: is the offset this machine's guess beside a photo's clock? A
      *  record, not a comparison: ./notes.md#offsetguess-is-a-record-not-a-comparison */
     offsetGuess: false,
+    /** Nothing removed yet, on a create and on an edit. */
+    removedPhotoUrls: [],
   };
 }
 
@@ -128,6 +130,11 @@ export interface EntryForm {
   /** A slot appended to a section, and a slot replaced within it. */
   addSlot: (sectionId: string, slot: PhotoSlot) => void;
   settleSlot: (sectionId: string, key: string, slot: PhotoSlot) => void;
+  /** A photo row removed or moved within its section, and the prune queue
+   *  forgetting exactly the URLs that were cleaned. */
+  removePhoto: (sectionId: string, key: string) => void;
+  movePhoto: (sectionId: string, key: string, dir: "left" | "right") => void;
+  prunedPhotos: (urls: readonly string[]) => void;
   offerCoordinate: (name: string, lat: string, long: string) => void;
   offerTimestamp: (offer: { key: string; name: string; wall?: string; offset?: string }) => void;
   restore: (draft: Draft, context: RestoreContext) => void;
@@ -183,6 +190,9 @@ export function useEntryForm(seed: EntryFormSeed): EntryForm {
     moveSection: (id, dir) => dispatch({ kind: "section-moved", id, dir }),
     addSlot: (sectionId, slot) => dispatch({ kind: "slot-added", sectionId, slot }),
     settleSlot: (sectionId, key, slot) => dispatch({ kind: "slot-settled", sectionId, key, slot }),
+    removePhoto: (sectionId, key) => dispatch({ kind: "slot-removed", sectionId, key }),
+    movePhoto: (sectionId, key, dir) => dispatch({ kind: "slot-moved", sectionId, key, dir }),
+    prunedPhotos: (urls) => dispatch({ kind: "removed-photos-pruned", urls }),
     offerCoordinate: (name, lat, long) => dispatch({ kind: "photo-coordinate", name, lat, long }),
     offerTimestamp: (offer) => dispatch({ kind: "photo-timestamp", ...offer }),
     restore: (draft, context) => dispatch({ kind: "restore", draft, context }),

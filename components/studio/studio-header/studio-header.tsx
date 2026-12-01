@@ -1,4 +1,5 @@
 /** The pinned studio header; see ./notes.md */
+import Link from "next/link";
 
 export interface StudioHeaderProps {
   /** `${siteName} — studio`. */
@@ -26,13 +27,21 @@ export default function StudioHeader({
           )}
         </div>
         {canSignOut && (
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="shrink-0 cursor-pointer whitespace-nowrap border border-hairline bg-surface px-4 py-2 hover:bg-hairline"
-          >
-            {"Sign out"}
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <Link
+              href="/studio"
+              className="shrink-0 cursor-pointer whitespace-nowrap border border-hairline bg-surface px-4 py-2 hover:bg-hairline"
+            >
+              {"Trips"}
+            </Link>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="shrink-0 cursor-pointer whitespace-nowrap border border-hairline bg-surface px-4 py-2 hover:bg-hairline"
+            >
+              {"Sign out"}
+            </button>
+          </div>
         )}
       </div>
     </header>
