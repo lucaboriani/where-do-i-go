@@ -58,6 +58,48 @@ export async function putGuarded(
   return ok({ etag: res.headers.get("etag") });
 }
 
+/** `etag: null` is for containers only, which have no stable ETag to match. */
+export async function deleteGuarded(
+  fetch: PodFetch,
+  url: string,
+  etag: string | null,
+): Promise<Result<null>> {
+  const headers: Record<string, string> = {};
+  if (typeof etag === "string") headers["if-match"] = etag;
+  let res: Response;
+  try {
+    res = await fetch(url, { method: "DELETE", headers });
+  } catch (cause) {
+    return err({
+      kind: "network",
+      url,
+      message: cause instanceof Error ? cause.message : String(cause),
+    });
+  }
+  // 404 is done: the goal is absence, so a retry after a half-finished delete succeeds.
+  if (!res.ok && res.status !== 404) return err({ kind: "http", url, status: res.status });
+  return ok(null);
+}
+
+/** HEAD for the current ETag, then deleteGuarded with it. HEAD 404 is done. */
+export async function deleteCurrent(fetch: PodFetch, url: string): Promise<Result<null>> {
+  let head: Response;
+  try {
+    head = await fetch(url, { method: "HEAD" });
+  } catch (cause) {
+    return err({
+      kind: "network",
+      url,
+      message: cause instanceof Error ? cause.message : String(cause),
+    });
+  }
+  if (head.status === 404) return ok(null);
+  if (!head.ok) return err({ kind: "http", url, status: head.status });
+  const etag = head.headers.get("etag");
+  if (!etag) return err({ kind: "shape", url, issues: ["HEAD returned no ETag"] });
+  return deleteGuarded(fetch, url, etag);
+}
+
 /** Enumerate a container via ldp:contains. Authenticated, because the studio
  *  must see drafts — and because phase 0 showed a container listing can be
  *  closed to anonymous readers to stop draft slugs leaking. */
