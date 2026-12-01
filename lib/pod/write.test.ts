@@ -5,6 +5,8 @@ import { server } from "@/test/msw";
 import { graphEquals, triples } from "@/test/graph";
 import { LDP, NS } from "@/lib/vocab";
 import {
+  deleteCurrent,
+  deleteGuarded,
   listContainer,
   putGuarded,
   rebuildIndex,
@@ -153,6 +155,17 @@ function fakePod(initial: Record<string, string> = {}, options: PodOptions = {})
       const held = store.get(request.url);
       if (!held) return new HttpResponse(null, { status: 404 });
       return new HttpResponse(null, { headers: etagHeaders(held.etag) });
+    }),
+    http.delete(`${POD}*`, async ({ request }) => {
+      await record(request);
+      const failure = options.fail?.[request.url];
+      if (failure !== undefined) return new HttpResponse(null, { status: failure });
+      const held = store.get(request.url);
+      if (!held) return new HttpResponse(null, { status: 404 });
+      const ifMatch = request.headers.get("if-match");
+      if (ifMatch !== null && held.etag !== ifMatch) return new HttpResponse(null, { status: 412 });
+      store.delete(request.url);
+      return new HttpResponse(null, { status: 204 });
     }),
     http.put(`${POD}*`, async ({ request }) => {
       await record(request);
@@ -892,4 +905,117 @@ describe("rebuildIndex — the recovery path for every §10 partial failure", ()
    * So: todo, reported, not fixed.
    */
   it.todo("verifies each kept entry's ACL matches its status (§10) — not implemented");
+});
+
+/* ----------------------------------------------------------- deleteGuarded */
+
+const DEL_URL = `${POD}travel/trips/2026-japan/entries/gone.ttl`;
+const sent = (pod: ReturnType<typeof fakePod>, method: string) =>
+  pod.requests.filter((r) => r.method === method && r.url === DEL_URL);
+
+describe("deleteGuarded", () => {
+  it("sends DELETE with If-Match carrying the etag, and removes the resource", async () => {
+    const pod = fakePod({ [DEL_URL]: TURTLE });
+    const etag = pod.etagOf(DEL_URL)!;
+    const r = await deleteGuarded(podFetch, DEL_URL, etag);
+
+    expect(r).toEqual({ ok: true, value: null });
+    const [req] = sent(pod, "DELETE");
+    expect(req.headers["if-match"]).toBe(etag);
+    expect(pod.has(DEL_URL)).toBe(false);
+  });
+
+  it("sends no If-Match at all when etag is null (containers)", async () => {
+    const pod = fakePod({ [DEL_URL]: TURTLE });
+    const r = await deleteGuarded(podFetch, DEL_URL, null);
+
+    expect(r.ok).toBe(true);
+    const [req] = sent(pod, "DELETE");
+    expect(req).toBeDefined();
+    expect(req.headers["if-match"]).toBeUndefined();
+    expect(pod.has(DEL_URL)).toBe(false);
+  });
+
+  it("a stale etag is refused by the Pod and the resource survives", async () => {
+    const pod = fakePod({ [DEL_URL]: TURTLE });
+    const r = await deleteGuarded(podFetch, DEL_URL, '"stale"');
+
+    expect(r).toEqual({ ok: false, error: { kind: "http", url: DEL_URL, status: 412 } });
+    expect(pod.has(DEL_URL)).toBe(true);
+  });
+
+  it.each([200, 204, 404])("treats %i as done", async (status) => {
+    server.use(http.delete(DEL_URL, () => new HttpResponse(null, { status })));
+    expect(await deleteGuarded(podFetch, DEL_URL, '"v1"')).toEqual({ ok: true, value: null });
+  });
+
+  it.each([409, 412])("reports %i as a structured http error", async (status) => {
+    server.use(http.delete(DEL_URL, () => new HttpResponse(null, { status })));
+    const r = await deleteGuarded(podFetch, DEL_URL, '"v1"');
+
+    expect(r).toEqual({ ok: false, error: { kind: "http", url: DEL_URL, status } });
+  });
+
+  it("reports an unreachable Pod as a network error, not a throw", async () => {
+    const failing: PodFetch = () => Promise.reject(new TypeError("fetch failed"));
+    const r = await deleteGuarded(failing, DEL_URL, '"v1"');
+
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.kind).toBe("network");
+    if (r.error.kind !== "network") return;
+    expect(r.error.url).toBe(DEL_URL);
+    expect(r.error.message).toContain("fetch failed");
+  });
+});
+
+/* ----------------------------------------------------------- deleteCurrent */
+
+describe("deleteCurrent", () => {
+  it("HEADs for the current ETag, then DELETEs with exactly that If-Match", async () => {
+    const pod = fakePod({ [DEL_URL]: TURTLE });
+    const etag = pod.etagOf(DEL_URL)!;
+    const r = await deleteCurrent(podFetch, DEL_URL);
+
+    expect(r).toEqual({ ok: true, value: null });
+    expect(pod.requests.map((q) => q.method)).toEqual(["HEAD", "DELETE"]);
+    expect(sent(pod, "DELETE")[0].headers["if-match"]).toBe(etag);
+    expect(pod.has(DEL_URL)).toBe(false);
+  });
+
+  it("HEAD 404 is done, and no DELETE is sent", async () => {
+    const pod = fakePod();
+    const r = await deleteCurrent(podFetch, DEL_URL);
+
+    expect(r).toEqual({ ok: true, value: null });
+    expect(pod.requests.map((q) => q.method)).toEqual(["HEAD"]);
+  });
+
+  it("HEAD 200 without an ETag is a shape error, and no DELETE is sent", async () => {
+    const pod = fakePod({ [DEL_URL]: TURTLE }, { noEtag: true });
+    const r = await deleteCurrent(podFetch, DEL_URL);
+
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.kind).toBe("shape");
+    expect(sent(pod, "DELETE")).toHaveLength(0);
+    expect(pod.has(DEL_URL)).toBe(true);
+  });
+
+  it("a failing HEAD is reported as http and nothing is deleted", async () => {
+    const pod = fakePod({ [DEL_URL]: TURTLE }, { fail: { [DEL_URL]: 403 } });
+    const r = await deleteCurrent(podFetch, DEL_URL);
+
+    expect(r).toEqual({ ok: false, error: { kind: "http", url: DEL_URL, status: 403 } });
+    expect(sent(pod, "DELETE")).toHaveLength(0);
+  });
+
+  it("reports an unreachable Pod as a network error, not a throw", async () => {
+    const failing: PodFetch = () => Promise.reject(new TypeError("fetch failed"));
+    const r = await deleteCurrent(failing, DEL_URL);
+
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.kind).toBe("network");
+  });
 });
