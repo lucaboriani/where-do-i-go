@@ -247,6 +247,20 @@ describe("EntriesList", () => {
     expect(links).toContain(`/studio/trips/${TRIP_SLUG}/new-entry`);
   });
 
+  it("shows each entry's title as an h3 holding the link to the entry", async () => {
+    await podWith([{ slug: "arrival", headline: "Arrival day", status: "published" }]);
+    const EntriesList = await loadEntriesList();
+    render(
+      <EntriesList session={fakeSession()} podRoot={POD} tripSlug={TRIP_SLUG} tripStatus="published" />,
+    );
+
+    const heading = await screen.findByRole("heading", { level: 3, name: "Arrival day" });
+    expect(within(heading).getByRole("link")).toHaveAttribute(
+      "href",
+      `/studio/trips/${TRIP_SLUG}/arrival`,
+    );
+  });
+
   it("renders a message, and does not throw, when the entries container cannot be listed", async () => {
     fakePod({ get: { [ENTRIES_URL]: 403 } });
     const EntriesList = await loadEntriesList();
