@@ -8,6 +8,7 @@ import { act, renderHook } from "@testing-library/react";
 import { OFFSETS, offsetMinutes } from "@/lib/time/offsets";
 import { initialEntryFormState, useEntryForm } from "./use-entry-form";
 import type { Entry } from "@/lib/pod/schema";
+import type { EntryFormState } from "@/components/studio/entry-editor/state/actions";
 
 const TRIP = "https://pod.example/travel/japan-2026/trip.ttl#it";
 
@@ -224,6 +225,60 @@ describe("useEntryForm — the section setters", () => {
       result.current.addSlot(id, { key: "photo-0", name: "a.jpg", state: "decoding" });
     });
     expect(result.current.values.sections[0].slots.map((s) => s.key)).toEqual(["photo-0"]);
+  });
+});
+
+/* ─── removing and reordering a section's photos (entry-photo-edit Task 1) ── */
+
+describe("useEntryForm — a section's photos", () => {
+  const MEDIA = "https://pod.example/travel/media";
+  const twoPhotos = () =>
+    entry({
+      sections: [
+        {
+          photos: [
+            { contentUrl: `${MEDIA}/a/web.webp`, thumbnailUrl: `${MEDIA}/a/thumb.webp` },
+            { contentUrl: `${MEDIA}/b/web.webp` },
+          ],
+          sortOrder: 1,
+        },
+      ],
+    });
+  const contentUrls = (state: EntryFormState) =>
+    state.sections[0].slots.map((slot) => (slot.state === "ready" ? slot.photo.contentUrl : null));
+
+  it("opens with nothing queued for deletion, on a create and on an edit", () => {
+    expect(initialEntryFormState({ existing: undefined, tripIris: [TRIP] }).removedPhotoUrls).toEqual(
+      [],
+    );
+    expect(initialEntryFormState({ existing: twoPhotos(), tripIris: [TRIP] }).removedPhotoUrls).toEqual(
+      [],
+    );
+  });
+
+  it("moves, removes, and then forgets exactly what was pruned", () => {
+    const { result } = renderHook(() => useEntryForm({ existing: twoPhotos(), tripIris: [TRIP] }));
+    const section = result.current.values.sections[0];
+    const [first, second] = section.slots.map((slot) => slot.key);
+
+    act(() => {
+      result.current.movePhoto(section.id, first, "right");
+    });
+    expect(contentUrls(result.current.values)).toEqual([`${MEDIA}/b/web.webp`, `${MEDIA}/a/web.webp`]);
+
+    act(() => {
+      result.current.removePhoto(section.id, first);
+    });
+    expect(result.current.values.sections[0].slots.map((slot) => slot.key)).toEqual([second]);
+    expect(result.current.values.removedPhotoUrls).toEqual([
+      `${MEDIA}/a/web.webp`,
+      `${MEDIA}/a/thumb.webp`,
+    ]);
+
+    act(() => {
+      result.current.prunedPhotos([`${MEDIA}/a/thumb.webp`]);
+    });
+    expect(result.current.values.removedPhotoUrls).toEqual([`${MEDIA}/a/web.webp`]);
   });
 });
 
