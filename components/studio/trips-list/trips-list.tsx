@@ -10,11 +10,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { readTripWithEtag, tripUrl } from "@/lib/pod/read";
 import { deleteTrip } from "@/lib/pod/delete";
-import type { DeleteReport } from "@/lib/pod/delete";
 import { describe as describePodError } from "@/lib/pod/result";
-import { clearDraft } from "@/lib/studio/drafts";
 import { revalidatePublicSite } from "@/lib/studio/revalidate";
 import ConfirmDialog from "@/components/studio/confirm-dialog";
+import { MEDIA_KEPT, useRowDelete } from "@/hooks/studio/use-row-delete";
 import { usePublish } from "@/hooks/studio/use-publish";
 import { useStudioTrips } from "@/hooks/studio/use-studio-trips";
 import type { StudioTripRow } from "@/hooks/studio/use-studio-trips";
@@ -154,8 +153,6 @@ function TripRow({
   );
 }
 
-const MEDIA_KEPT = "Deleted. Some photos were kept because part of your Pod could not be read.";
-
 /** Delete behind a confirm dialog. The dialog sits outside the row's `<p>`;
  *  the row stays on failure so the owner can run it again. */
 function DeleteAction({
@@ -169,39 +166,18 @@ function DeleteAction({
   podRoot: string;
   onDeleted: (mediaKept: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const n = row.entryCount;
-
-  async function run() {
-    setOpen(false);
-    setPending(true);
-    setError(null);
-    const report: DeleteReport = await deleteTrip({
-      fetch: session.fetch,
-      podRoot,
-      tripSlug: row.slug,
-      revalidate: revalidatePublicSite,
-    });
-    if (report.failed) {
-      setPending(false);
-      setError(
-        `Delete stopped at ${report.failed.step}: ${describePodError(report.failed.error)}. Run it again to finish.`,
-      );
-      return;
-    }
-    const webId = session.info.webId;
-    for (const scope of report.deletedEntries) {
-      if (!webId) break;
-      try {
-        clearDraft(localStorage, { webId, scope });
-      } catch {
-        // Blocked storage: the draft is orphaned, nothing else is wrong.
-      }
-    }
-    onDeleted(report.mediaKept);
-  }
+  const { open, setOpen, pending, error, confirm } = useRowDelete(
+    () =>
+      deleteTrip({
+        fetch: session.fetch,
+        podRoot,
+        tripSlug: row.slug,
+        revalidate: revalidatePublicSite,
+      }),
+    session.info.webId,
+    onDeleted,
+  );
 
   return (
     <>
@@ -221,7 +197,7 @@ function DeleteAction({
           open
           message={`Delete "${row.name}", its ${n} ${n === 1 ? "entry" : "entries"} and their photos?`}
           confirmLabel="Delete"
-          onConfirm={() => void run()}
+          onConfirm={() => void confirm()}
           onCancel={() => setOpen(false)}
         />
       )}

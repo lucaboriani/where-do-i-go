@@ -1514,3 +1514,9 @@ visibility is not, so `storedStatus` stays put: the next save is again a status 
 re-runs publish/unpublish, which is idempotent, with the new ETag.
 
 After an unfinished publish or unpublish (`acl`/`diary`) an `unfinished` flag routes the next save through publish/unpublish by the form's status, even back to the old one, until one completes: a plain save would leave granted documents public, or revoked ones private. Unpublish revokes first, so the flag is also set when `acl` completed and `trip.ttl` then failed; with `trip.ttl` unwritten, `storedStatus` and the ETag stay where they were. Only that `trip` failure with recovery `refetch` asks for a reload — an `acl` 412 never sent the trip's ETag, so it gets the ordinary unfinished-unpublish message.
+
+## use-row-delete
+
+Shared by `trips-list` and `entries-list`. The row unmounts on success, so
+`onDeleted` (not hook state) carries the result up, and the media-kept notice
+lives in the list. `pending` is never reset on success: the row is gone.
