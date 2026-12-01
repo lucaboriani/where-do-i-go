@@ -26,6 +26,7 @@ import {
   tripIndexUrl,
   tripUrl,
 } from "@/lib/pod/read";
+import StudioHeader from "@/components/studio/studio-header";
 import EntriesList from "@/components/studio/entries-list";
 import EntryEditor from "@/components/studio/entry-editor";
 import TripEditor from "@/components/studio/trip-editor";
@@ -188,30 +189,36 @@ export default function StudioShell({
     run(signOut(session), "Signing out did not complete. Reload the page and try again.");
 
   return (
-    <main className="mx-auto max-w-2xl p-8">
-      <h1 className="text-2xl">{`${siteName} — studio`}</h1>
-      <Body
-        view={view}
-        oidcIssuer={oidcIssuer}
-        session={session}
-        trips={trips}
-        listing={listing}
-        settingsUrl={settingsUrlFor(podRoot)}
-        podRoot={podRoot}
-        tripsHome={tripsHome}
-        newTrip={newTrip}
-        editTripSlug={editTripSlug}
-        newEntryTripSlug={newEntryTripSlug}
-        editEntry={editEntry}
-        onSignIn={onSignIn}
+    <>
+      <StudioHeader
+        title={`${siteName} — studio`}
+        ownerWebId={view.status === "owner" ? view.webId : null}
+        canSignOut={view.status === "owner" || view.status === "not-owner"}
         onSignOut={onSignOut}
       />
-      {failure !== null && (
-        <p className="mt-4 text-muted-foreground" role="alert">
-          {failure}
-        </p>
-      )}
-    </main>
+      <main className="mx-auto max-w-2xl p-8">
+        <Body
+          view={view}
+          oidcIssuer={oidcIssuer}
+          session={session}
+          trips={trips}
+          listing={listing}
+          settingsUrl={settingsUrlFor(podRoot)}
+          podRoot={podRoot}
+          tripsHome={tripsHome}
+          newTrip={newTrip}
+          editTripSlug={editTripSlug}
+          newEntryTripSlug={newEntryTripSlug}
+          editEntry={editEntry}
+          onSignIn={onSignIn}
+        />
+        {failure !== null && (
+          <p className="mt-4 text-muted-foreground" role="alert">
+            {failure}
+          </p>
+        )}
+      </main>
+    </>
   );
 }
 
@@ -229,7 +236,6 @@ function Body({
   newEntryTripSlug,
   editEntry,
   onSignIn,
-  onSignOut,
 }: {
   view: StudioState;
   oidcIssuer: string;
@@ -253,7 +259,6 @@ function Body({
   newEntryTripSlug: string | undefined;
   editEntry: { tripSlug: string; entrySlug: string } | undefined;
   onSignIn: () => void;
-  onSignOut: () => void;
 }) {
   switch (view.status) {
     /**
@@ -289,18 +294,15 @@ function Body({
           <p className="mt-2 text-muted-foreground">
             {"Sign out and back in with the owner's WebID to write here."}
           </p>
-          <Action onClick={onSignOut}>{"Sign out"}</Action>
         </>
       );
 
-    /** The owner UI. The `Signed in as …` line is what `e2e/solid-login.spec.ts`
-     *  asserts on, and INVARIANT 5 STILL APPLIES below it:
+    /** The owner UI. The `Signed in as …` line now lives in the header;
+     *  INVARIANT 5 STILL APPLIES below it:
      *  ./notes.md#the-signed-in-as-line-is-load-bearing */
     case "owner":
       return (
         <>
-          <p className="mt-2 text-muted-foreground">{`Signed in as ${view.webId}.`}</p>
-          <Action onClick={onSignOut}>{"Sign out"}</Action>
           {newTrip === true || editTripSlug !== undefined ? (
             // Ahead of `tripsHome`, deliberately: `studio-client.tsx` sets
             // `tripsHome` unconditionally, and both routes below it pass it

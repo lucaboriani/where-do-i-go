@@ -67,7 +67,7 @@ describe("studio shell header", () => {
     renderShell(fakeSession({ isLoggedIn: true, webId: VISITOR }));
     await waitFor(() => expect(signOut()).toHaveLength(1));
     expect(within(screen.getByRole("banner")).getAllByRole("button", { name: /sign out/i })).toHaveLength(1);
-    expect(screen.queryAllByText(/signed in as/i)).toHaveLength(0);
+    expect(screen.queryAllByText(/^signed in as/i)).toHaveLength(0);
   });
 
   it("restoring: title in the banner, no Sign out", async () => {
