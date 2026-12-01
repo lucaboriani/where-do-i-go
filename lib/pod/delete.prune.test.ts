@@ -1,21 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { PodError } from "@/lib/pod/result";
+import { pruneUnusedMedia } from "@/lib/pod/delete";
 import { A, B, ENTRY_URL, MEDIA, NARA_URL, POD, entryTtl, fakePod, world } from "@/test/support/delete-pod";
 
 /** pruneUnusedMedia at the HTTP boundary, over the shared fake Pod of delete.test.ts. */
 
-type Prune =
-  | { ok: true; deleted: string[]; kept: boolean }
-  | { ok: false; error: PodError };
-type Mod = { pruneUnusedMedia: (fetch: typeof globalThis.fetch, podRoot: string, urls: readonly string[]) => Promise<Prune> };
-const load = async () => (await import("@/lib/pod/delete")) as unknown as Mod;
 const podFetch: typeof globalThis.fetch = (...args) => globalThis.fetch(...args);
 
 const filesOf = (hash: string) => [`${MEDIA}${hash}/web.webp`, `${MEDIA}${hash}/thumb.webp`];
-async function prune(urls: readonly string[]) {
-  const { pruneUnusedMedia } = await load();
-  return pruneUnusedMedia(podFetch, POD, urls);
-}
+const prune = (urls: readonly string[]) => pruneUnusedMedia(podFetch, POD, urls);
 
 /** The entry as just saved: photo A removed, B still there (the RF2 shape). */
 const savedWithoutA = () => world({ [ENTRY_URL]: entryTtl("2026-03-29-arrival", [B]) });

@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { announce, preconditionFor, useEntrySave } from "./use-entry-save";
+import { PRUNE_NOTE, announce, preconditionFor, useEntrySave } from "./use-entry-save";
 import { initialEntryFormState } from "./use-entry-form";
 import type { DraftText } from "./use-entry-draft";
 import type { EntrySaveSeed } from "./use-entry-save";
@@ -563,7 +563,6 @@ describe("useEntrySave — what it remembers afterwards", () => {
 /* ─── entry-photo-edit Task 3: prune the removed photos after a full save ─── */
 
 const REMOVED = [`${POD}/travel/media/p0/web.jpg`, `${POD}/travel/media/p0/thumb.jpg`];
-const PRUNE_NOTE = "Saved. Some removed photos could not be cleaned from your Pod.";
 
 describe("useEntrySave — pruning the removed photos", () => {
   it("prunes the snapshot taken at Save once the save fully succeeded, then reports it", async () => {
@@ -629,6 +628,7 @@ describe("useEntrySave — pruning the removed photos", () => {
     expect(prune).toHaveBeenCalledTimes(1);
     expect(onPruned).not.toHaveBeenCalled();
     expect(result.current.outcome?.text).toBe(PRUNE_NOTE);
+    expect(PRUNE_NOTE).toBe("Saved. Some removed photos could not be cleaned from your Pod.");
   });
 
   it("stays `saving`, with no outcome yet, until the prune resolves", async () => {
@@ -655,11 +655,12 @@ describe("useEntrySave — pruning the removed photos", () => {
     const onPruned = vi.fn();
     const { result } = mount({ values: values({ removedPhotoUrls: REMOVED }), onPruned });
     await act(async () => {
-      await result.current.save(vi.fn()).catch(() => {});
+      await result.current.save(vi.fn());
     });
     expect(prune).toHaveBeenCalledTimes(1);
     expect(result.current.saving).toBe(false);
     expect(onPruned).not.toHaveBeenCalled();
+    expect(result.current.outcome?.text).toBe(PRUNE_NOTE);
   });
 
   it("does not prune when nothing was removed", async () => {
