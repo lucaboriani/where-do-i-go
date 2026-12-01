@@ -11,7 +11,9 @@ photos. Add both, in the entry editor.
 
 1. **Remove photo** on each attached (`ready`) or `failed` photo row.
 2. **Move left / Move right** on a section's photos when it has two; the edge move is disabled.
-3. After a successful save, delete the Pod files of removed photos **that nothing else references**.
+3. After a fully successful save, delete the Pod files of removed photos (and of removed sections'
+   photos) **that nothing else references**.
+4. A `Trips` link to `/studio` in the studio header (owner request, same branch).
 
 ## Non-goals
 
@@ -34,9 +36,9 @@ save (unchanged).
 - **UI** (`photo-fields`): per row `Remove photo`, and when the section has two slots
   `Move photo left` / `Move photo right`. Labels carry the file name for accessibility.
 - **Cleanup** (`lib/pod/delete.ts`): `pruneUnusedMedia(fetch, podRoot, urls)` reuses the existing
-  scan and container delete — fail closed, `If-Match` on files. `useEntrySave` calls it after the
-  entry write succeeds, with `removedPhotoUrls`, then clears the list. A prune failure never fails
-  the save; it shows: `Saved. Some removed photos could not be cleaned from your Pod.`
+  scan and container delete — fail closed, `If-Match` on files. `useEntrySave` calls it only after the
+  whole save succeeds (a stale index row may still point at the old thumbnail otherwise), with `removedPhotoUrls`, then removes exactly the pruned URLs from the list. Photo controls are disabled while saving.
+  A prune failure never fails the save; it shows in the visible status: `Saved. Some removed photos could not be cleaned from your Pod.`
 - Order on the public page follows `Section.photos` order; nothing in the data model changes.
 
 ## Left to the builder
