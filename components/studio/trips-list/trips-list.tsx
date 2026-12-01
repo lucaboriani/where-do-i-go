@@ -9,7 +9,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { readTripWithEtag, tripUrl } from "@/lib/pod/read";
+import { deleteTrip } from "@/lib/pod/delete";
+import type { DeleteReport } from "@/lib/pod/delete";
 import { describe as describePodError } from "@/lib/pod/result";
+import { clearDraft } from "@/lib/studio/drafts";
+import { revalidatePublicSite } from "@/lib/studio/revalidate";
+import ConfirmDialog from "@/components/studio/confirm-dialog";
 import { usePublish } from "@/hooks/studio/use-publish";
 import { useStudioTrips } from "@/hooks/studio/use-studio-trips";
 import type { StudioTripRow } from "@/hooks/studio/use-studio-trips";
@@ -30,6 +35,8 @@ type FullTrip = { trip: Trip; etag: string | null };
 export default function TripsList({ session, podRoot }: TripsListProps) {
   const listing = useStudioTrips({ session, podRoot });
   const [full, setFull] = useState<Map<string, FullTrip> | null>(null);
+  const [deleted, setDeleted] = useState<ReadonlySet<string>>(new Set());
+  const [kept, setKept] = useState(false);
 
   // Phase 2: each trip's full document + current ETag, which publishing
   // needs and the summary list does not carry.
@@ -84,16 +91,23 @@ export default function TripsList({ session, podRoot }: TripsListProps) {
         <Link href="/studio/trips/new">{"New trip"}</Link>
       </p>
       <Skipped skipped={listing.skipped} />
+      {kept && <p className="mb-4 text-muted-foreground">{MEDIA_KEPT}</p>}
       <ul>
-        {listing.trips.map((row) => (
-          <TripRow
-            key={row.slug}
-            row={row}
-            full={full.get(row.slug)}
-            session={session}
-            podRoot={podRoot}
-          />
-        ))}
+        {listing.trips
+          .filter((row) => !deleted.has(row.slug))
+          .map((row) => (
+            <TripRow
+              key={row.slug}
+              row={row}
+              full={full.get(row.slug)}
+              session={session}
+              podRoot={podRoot}
+              onDeleted={(mediaKept) => {
+                setDeleted((prev) => new Set(prev).add(row.slug));
+                if (mediaKept) setKept(true);
+              }}
+            />
+          ))}
       </ul>
     </section>
   );
@@ -104,11 +118,13 @@ function TripRow({
   full,
   session,
   podRoot,
+  onDeleted,
 }: {
   row: StudioTripRow;
   full: FullTrip | undefined;
   session: StudioSessionLike;
   podRoot: string;
+  onDeleted: (mediaKept: boolean) => void;
 }) {
   return (
     <li className="border-b border-hairline py-3">
@@ -133,7 +149,83 @@ function TripRow({
             full={{ trip: full.trip, etag: full.etag }}
           />
         ))}
+      <DeleteAction row={row} session={session} podRoot={podRoot} onDeleted={onDeleted} />
     </li>
+  );
+}
+
+const MEDIA_KEPT = "Deleted. Some photos were kept because part of your Pod could not be read.";
+
+/** Delete behind a confirm dialog. The dialog sits outside the row's `<p>`;
+ *  the row stays on failure so the owner can run it again. */
+function DeleteAction({
+  row,
+  session,
+  podRoot,
+  onDeleted,
+}: {
+  row: StudioTripRow;
+  session: StudioSessionLike;
+  podRoot: string;
+  onDeleted: (mediaKept: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const n = row.entryCount;
+
+  async function run() {
+    setOpen(false);
+    setPending(true);
+    setError(null);
+    const report: DeleteReport = await deleteTrip({
+      fetch: session.fetch,
+      podRoot,
+      tripSlug: row.slug,
+      revalidate: revalidatePublicSite,
+    });
+    if (report.failed) {
+      setPending(false);
+      setError(
+        `Delete stopped at ${report.failed.step}: ${describePodError(report.failed.error)}. Run it again to finish.`,
+      );
+      return;
+    }
+    const webId = session.info.webId;
+    for (const scope of report.deletedEntries) {
+      if (!webId) break;
+      try {
+        clearDraft(localStorage, { webId, scope });
+      } catch {
+        // Blocked storage: the draft is orphaned, nothing else is wrong.
+      }
+    }
+    onDeleted(report.mediaKept);
+  }
+
+  return (
+    <>
+      <p className="mt-1">
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => setOpen(true)}
+          className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
+        >
+          {"Delete"}
+        </button>
+        {error !== null && <span role="alert">{` ${error}`}</span>}
+      </p>
+      {open && (
+        <ConfirmDialog
+          open
+          message={`Delete "${row.name}", its ${n} ${n === 1 ? "entry" : "entries"} and their photos?`}
+          confirmLabel="Delete"
+          onConfirm={() => void run()}
+          onCancel={() => setOpen(false)}
+        />
+      )}
+    </>
   );
 }
 

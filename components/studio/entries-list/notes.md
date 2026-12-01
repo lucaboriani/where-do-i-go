@@ -60,3 +60,12 @@ reload risks a 412 the same way `trips-list.tsx`'s `PublishAction` already
 does. Accepted for the same reason — see
 `trips-list/notes.md#the-two-phase-load-and-why-it-is-not-one` — and not
 worse than the existing trips screen.
+
+## Delete
+
+Same shape as `trips-list/notes.md#delete`: `DeleteAction` per row, the list
+owns `deleted` and the media-kept notice. `deleteEntry` reports the entry's
+own URL in `deletedEntries`, which is the draft scope cleared here.
+
+The dialog is mounted only while open, so a closed row has no dialog element
+(and jsdom, which lacks `dialog.close`, never needs one in older tests).

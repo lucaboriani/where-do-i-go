@@ -9,7 +9,11 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { entryUrl, readEntryWithEtag, tripIndexUrl, tripUrl } from "@/lib/pod/read";
+import { deleteEntry } from "@/lib/pod/delete";
+import type { DeleteReport } from "@/lib/pod/delete";
 import { describe as describePodError } from "@/lib/pod/result";
+import { clearDraft } from "@/lib/studio/drafts";
+import ConfirmDialog from "@/components/studio/confirm-dialog";
 import { saveEntry } from "@/lib/pod/save-entry";
 import { revalidatePublicSite } from "@/lib/studio/revalidate";
 import { usePublish } from "@/hooks/studio/use-publish";
@@ -34,6 +38,8 @@ type FullEntry = { entry: Entry; etag: string | null };
 export default function EntriesList({ session, podRoot, tripSlug, tripStatus }: EntriesListProps) {
   const listing = useStudioEntries({ session, podRoot, tripSlug });
   const [full, setFull] = useState<Map<string, FullEntry> | null>(null);
+  const [deleted, setDeleted] = useState<ReadonlySet<string>>(new Set());
+  const [kept, setKept] = useState(false);
 
   // Phase 2: each entry's full document + ETag, which publishing needs and
   // the summary list does not carry. ./notes.md#the-two-phase-load-mirrors-trips-list
@@ -82,18 +88,25 @@ export default function EntriesList({ session, podRoot, tripSlug, tripStatus }: 
         <Link href={`/studio/trips/${tripSlug}/new-entry`}>{"New entry"}</Link>
       </p>
       {listing.entries.length === 0 && <p className="text-muted-foreground">{"No entries yet."}</p>}
+      {kept && <p className="mb-4 text-muted-foreground">{MEDIA_KEPT}</p>}
       <ul>
-        {listing.entries.map((row) => (
-          <EntryRow
-            key={row.slug}
-            row={row}
-            full={full.get(row.slug)}
-            session={session}
-            podRoot={podRoot}
-            tripSlug={tripSlug}
-            tripStatus={tripStatus}
-          />
-        ))}
+        {listing.entries
+          .filter((row) => !deleted.has(row.slug))
+          .map((row) => (
+            <EntryRow
+              key={row.slug}
+              row={row}
+              full={full.get(row.slug)}
+              session={session}
+              podRoot={podRoot}
+              tripSlug={tripSlug}
+              tripStatus={tripStatus}
+              onDeleted={(mediaKept) => {
+                setDeleted((prev) => new Set(prev).add(row.slug));
+                if (mediaKept) setKept(true);
+              }}
+            />
+          ))}
       </ul>
     </section>
   );
@@ -106,6 +119,7 @@ function EntryRow({
   podRoot,
   tripSlug,
   tripStatus,
+  onDeleted,
 }: {
   row: StudioEntry;
   full: FullEntry | undefined;
@@ -113,6 +127,7 @@ function EntryRow({
   podRoot: string;
   tripSlug: string;
   tripStatus: Status | undefined;
+  onDeleted: (mediaKept: boolean) => void;
 }) {
   return (
     <li className="border-b border-hairline py-3">
@@ -137,7 +152,91 @@ function EntryRow({
             full={{ entry: full.entry, etag: full.etag }}
           />
         ))}
+      <DeleteAction
+        row={row}
+        session={session}
+        podRoot={podRoot}
+        tripSlug={tripSlug}
+        onDeleted={onDeleted}
+      />
     </li>
+  );
+}
+
+const MEDIA_KEPT = "Deleted. Some photos were kept because part of your Pod could not be read.";
+
+/** Delete behind a confirm dialog, outside the row's `<p>`. The row stays on
+ *  failure so the owner can run it again. */
+function DeleteAction({
+  row,
+  session,
+  podRoot,
+  tripSlug,
+  onDeleted,
+}: {
+  row: StudioEntry;
+  session: StudioSessionLike;
+  podRoot: string;
+  tripSlug: string;
+  onDeleted: (mediaKept: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run() {
+    setOpen(false);
+    setPending(true);
+    setError(null);
+    const report: DeleteReport = await deleteEntry({
+      fetch: session.fetch,
+      podRoot,
+      tripSlug,
+      entrySlug: row.slug,
+      revalidate: revalidatePublicSite,
+    });
+    if (report.failed) {
+      setPending(false);
+      setError(
+        `Delete stopped at ${report.failed.step}: ${describePodError(report.failed.error)}. Run it again to finish.`,
+      );
+      return;
+    }
+    const webId = session.info.webId;
+    for (const scope of report.deletedEntries) {
+      if (!webId) break;
+      try {
+        clearDraft(localStorage, { webId, scope });
+      } catch {
+        // Blocked storage: the draft is orphaned, nothing else is wrong.
+      }
+    }
+    onDeleted(report.mediaKept);
+  }
+
+  return (
+    <>
+      <p className="mt-1">
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => setOpen(true)}
+          className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
+        >
+          {"Delete"}
+        </button>
+        {error !== null && <span role="alert">{` ${error}`}</span>}
+      </p>
+      {open && (
+        <ConfirmDialog
+          open
+          message={`Delete "${row.title}" and its photos?`}
+          confirmLabel="Delete"
+          onConfirm={() => void run()}
+          onCancel={() => setOpen(false)}
+        />
+      )}
+    </>
   );
 }
 
