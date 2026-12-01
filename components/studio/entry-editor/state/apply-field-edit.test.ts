@@ -28,6 +28,7 @@ const marked: EntryFormState = {
   occurredAuthor: { kind: "photo", key: "photo-0", name: "first.jpg" },
   offsetAuthor: { kind: "nobody" },
   offsetGuess: true,
+  removedPhotoUrls: [],
 };
 
 describe("applyFieldEdit — the plain fields", () => {

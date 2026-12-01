@@ -46,6 +46,8 @@ function props(over: Partial<SectionsFieldProps> = {}): SectionsFieldProps {
     onRemove: vi.fn(),
     onMove: vi.fn(),
     onPicked: vi.fn(),
+    onRemovePhoto: vi.fn(),
+    onMovePhoto: vi.fn(),
     ...over,
   };
 }

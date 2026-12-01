@@ -134,3 +134,21 @@ cannot ask for, since a Pod root is an env var with a working default. It would
 also put an optimiser in front of a resource that is already a 400 px derivative
 this browser made itself, on a screen only the owner ever loads. The LCP the
 rule is about belongs to the public pages, which never render this.
+
+## the row buttons are named by text
+
+entry-photo-edit Task 1. Each row carries Remove, Move left and Move right. The
+accessible names are `Remove photo ${name}`, `Move photo ${name} left` and
+`Move photo ${name} right`, built from visible text plus an `sr-only` span
+holding `photo ${name}` — still no `aria-label` in this block, for the reason
+under "the picker uploads as soon as something is picked".
+
+**The space sits outside the span.** The accessible-name computation trims a
+child element's own text, so `<span> photo X</span>` after `Remove` yields
+`Removephoto X` (measured in jsdom). `"Remove "` then `photo X` does not.
+
+Remove is live for `ready` and `failed` rows; Move only for a `ready` row with
+another `ready` row on that side. In-flight rows render all three disabled. The
+span sits inside the button, which is how the editor test finds an uploading
+row's buttons by file name. `busy` (a save running) disables every row button
+and the picker; Task 3 wires it to `saving`.

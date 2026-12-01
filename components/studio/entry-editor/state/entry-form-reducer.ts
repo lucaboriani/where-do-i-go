@@ -8,7 +8,7 @@ import { applyFieldEdit } from "./apply-field-edit";
 import { applyPhotoCoordinate, applyPhotoTimestamp } from "./apply-photo-offer";
 import { applyRestore } from "./apply-restore";
 import { cappedSlotCount, SECTION_PHOTO_CAP, sid } from "./actions";
-import type { EntryFormAction, EntryFormState, SectionDraft } from "./actions";
+import type { EntryFormAction, EntryFormState, PhotoSlot, SectionDraft } from "./actions";
 
 /** Swap a section past its neighbour, a no-op at the ends. */
 function moveSection(sections: SectionDraft[], id: string, dir: "up" | "down"): SectionDraft[] {
@@ -17,6 +17,50 @@ function moveSection(sections: SectionDraft[], id: string, dir: "up" | "down"): 
   if (at === -1 || to < 0 || to >= sections.length) return sections;
   const next = [...sections];
   [next[at], next[to]] = [next[to], next[at]];
+  return next;
+}
+
+/** The URLs a ready slot put on the Pod: web, then thumbnail if any. */
+const urlsOf = (slots: readonly PhotoSlot[]): string[] =>
+  slots.flatMap((slot) =>
+    slot.state !== "ready"
+      ? []
+      : [
+          slot.photo.contentUrl,
+          ...(slot.photo.thumbnailUrl === undefined ? [] : [slot.photo.thumbnailUrl]),
+        ],
+  );
+
+/** Apply `edit` to the slots of the section `sectionId` names. */
+function inSection(
+  state: EntryFormState,
+  sectionId: string,
+  edit: (slots: PhotoSlot[]) => PhotoSlot[],
+): SectionDraft[] {
+  return state.sections.map((section) =>
+    section.id === sectionId ? { ...section, slots: edit(section.slots) } : section,
+  );
+}
+
+/** Drop a ready or failed row and queue a ready one's URLs; in flight, a no-op. */
+function removeSlot(state: EntryFormState, sectionId: string, key: string): EntryFormState {
+  const slot = state.sections.find((s) => s.id === sectionId)?.slots.find((s) => s.key === key);
+  if (slot === undefined || (slot.state !== "ready" && slot.state !== "failed")) return state;
+  return {
+    ...state,
+    sections: inSection(state, sectionId, (slots) => slots.filter((s) => s !== slot)),
+    removedPhotoUrls: [...state.removedPhotoUrls, ...urlsOf([slot])],
+  };
+}
+
+/** Swap a ready row with the nearest ready row in `dir`; other rows stay put. */
+function moveSlot(slots: PhotoSlot[], key: string, dir: "left" | "right"): PhotoSlot[] {
+  const ready = slots.flatMap((slot, at) => (slot.state === "ready" ? [at] : []));
+  const i = ready.findIndex((at) => slots[at].key === key);
+  const j = dir === "left" ? i - 1 : i + 1;
+  if (i === -1 || j < 0 || j >= ready.length) return slots;
+  const next = [...slots];
+  [next[ready[i]], next[ready[j]]] = [next[ready[j]], next[ready[i]]];
   return next;
 }
 
@@ -31,7 +75,7 @@ export function entryFormReducer(state: EntryFormState, action: EntryFormAction)
     case "photo-timestamp":
       return applyPhotoTimestamp(state, action);
     case "restore":
-      return applyRestore(state, action);
+      return { ...applyRestore(state, action), removedPhotoUrls: [] };
     case "section-text":
       return {
         ...state,
@@ -42,7 +86,14 @@ export function entryFormReducer(state: EntryFormState, action: EntryFormAction)
     case "section-added":
       return { ...state, sections: [...state.sections, { id: sid(), text: "", slots: [] }] };
     case "section-removed":
-      return { ...state, sections: state.sections.filter((section) => section.id !== action.id) };
+      return {
+        ...state,
+        sections: state.sections.filter((section) => section.id !== action.id),
+        removedPhotoUrls: [
+          ...state.removedPhotoUrls,
+          ...urlsOf(state.sections.find((section) => section.id === action.id)?.slots ?? []),
+        ],
+      };
     case "section-moved":
       return { ...state, sections: moveSection(state.sections, action.id, action.dir) };
     /* A ROW IS APPENDED AND A ROW IS REPLACED within the section `sectionId`
@@ -72,6 +123,20 @@ export function entryFormReducer(state: EntryFormState, action: EntryFormAction)
               }
             : section,
         ),
+      };
+    case "slot-removed":
+      return removeSlot(state, action.sectionId, action.key);
+    case "slot-moved":
+      return {
+        ...state,
+        sections: inSection(state, action.sectionId, (slots) =>
+          moveSlot(slots, action.key, action.dir),
+        ),
+      };
+    case "removed-photos-pruned":
+      return {
+        ...state,
+        removedPhotoUrls: state.removedPhotoUrls.filter((url) => !action.urls.includes(url)),
       };
     default: {
       /* THE `never` BINDING IS THE POINT: a new action added to the union

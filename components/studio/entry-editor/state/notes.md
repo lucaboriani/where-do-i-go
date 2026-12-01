@@ -633,3 +633,25 @@ can recover it: after a reload the editor cannot know the restored clock came
 from a photo. A `Draft` provenance field is not one option among several, it is
 the only one, and `lib/studio/drafts.ts` treats every field addition as a
 deliberate versioning decision.
+
+## The removed-photo queue
+
+entry-photo-edit Task 1. `removedPhotoUrls` holds the web and thumbnail URLs of
+every `ready` photo the owner removed — by `slot-removed` or by removing its
+whole section — in removal order, thumbnail only when the photo has one. A
+`failed` row never reached the Pod, so removing it queues nothing; a
+`decoding`/`uploading` row cannot be removed or moved at all (the reducer
+returns the state unchanged, and the buttons are disabled).
+
+The queue is not the delete. After a save that fully succeeded the editor
+prunes these URLs (Task 3), deleting only media nothing else references, and
+`removed-photos-pruned` drops exactly the URLs that were cleaned. A `restore`
+empties it: the restored draft's photos are the ones held now, and a URL queued
+before the restore says nothing about them.
+
+Removing a photo leaves the coordinate, the time and their credits alone (RF1):
+the values are the owner's now, whichever photo first offered them.
+
+`slot-moved` swaps a ready row with the nearest ready row in its direction;
+failed and in-flight rows keep their positions. Section order of ready slots is
+`Section.photos` order, which is the display order — no data-model change.

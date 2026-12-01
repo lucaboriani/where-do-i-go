@@ -55,7 +55,7 @@ export const cappedSlotCount = (slots: readonly PhotoSlot[]): number =>
 /* ══════════════════════════════════════════════════════════════════ state ══ */
 
 /**
- * THE FIFTEEN FORM FIELDS AND THE FOUR CREDITS, as one value — `sections` is
+ * THE FIFTEEN FORM FIELDS, THE FOUR CREDITS AND THE PRUNE QUEUE, as one value — `sections` is
  * one of the fifteen now, so there is no separate photos group any more.
  * The field names are `Draft`'s, deliberately: ./notes.md#what-is-derived-and-what-had-to-stay-stored
  */
@@ -83,6 +83,9 @@ export interface EntryFormState {
   /** §11.5's mark, and the one credit that is not a projection of a record:
    *  it latches. ./notes.md#what-is-derived-and-what-had-to-stay-stored */
   offsetGuess: boolean;
+  /** Web and thumbnail URLs of ready photos the owner removed, in removal
+   *  order; pruned after a clean save: ./notes.md#the-removed-photo-queue */
+  removedPhotoUrls: string[];
 }
 
 /** Which photo supplied a value, or `null` for one no photo supplied — what
@@ -153,4 +156,10 @@ export type EntryFormAction =
   /** A row appended to a section, and a row replaced within it: `sectionId`
    *  picks the section, `key` the row. Slot keys stay globally unique (§11.5). */
   | { kind: "slot-added"; sectionId: string; slot: PhotoSlot }
-  | { kind: "slot-settled"; sectionId: string; key: string; slot: PhotoSlot };
+  | { kind: "slot-settled"; sectionId: string; key: string; slot: PhotoSlot }
+  /** Remove a ready or failed row; move a ready row past its ready neighbour.
+   *  A row in flight is a no-op for both. */
+  | { kind: "slot-removed"; sectionId: string; key: string }
+  | { kind: "slot-moved"; sectionId: string; key: string; dir: "left" | "right" }
+  /** Drops exactly these URLs from `removedPhotoUrls`, keeping the rest. */
+  | { kind: "removed-photos-pruned"; urls: readonly string[] };

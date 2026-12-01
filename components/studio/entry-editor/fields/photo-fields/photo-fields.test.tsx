@@ -30,7 +30,14 @@ const ready = (name: string, thumbnail = true): PhotoSlot => ({
 });
 
 function props(over: Partial<PhotoFieldsProps> = {}): PhotoFieldsProps {
-  return { id: "entry-photos", slots: [], onPicked: vi.fn(), ...over };
+  return {
+    id: "entry-photos",
+    slots: [],
+    onPicked: vi.fn(),
+    onRemove: vi.fn(),
+    onMove: vi.fn(),
+    ...over,
+  };
 }
 
 describe("the photo group's picker", () => {

@@ -16,6 +16,10 @@ export interface SectionsFieldProps {
   onRemove: (id: string) => void;
   onMove: (id: string, dir: "up" | "down") => void;
   onPicked: (sectionId: string, files: readonly File[]) => void;
+  onRemovePhoto: (sectionId: string, key: string) => void;
+  onMovePhoto: (sectionId: string, key: string, dir: "left" | "right") => void;
+  /** A save is running; passed through to every section's photos. */
+  busy?: boolean;
 }
 
 export default function SectionsField({
@@ -25,6 +29,9 @@ export default function SectionsField({
   onRemove,
   onMove,
   onPicked,
+  onRemovePhoto,
+  onMovePhoto,
+  busy = false,
 }: SectionsFieldProps) {
   return (
     <div className="grid gap-6">
@@ -54,6 +61,9 @@ export default function SectionsField({
             slots={section.slots}
             disabled={cappedSlotCount(section.slots) >= SECTION_PHOTO_CAP}
             onPicked={(files) => onPicked(section.id, files)}
+            onRemove={(key) => onRemovePhoto(section.id, key)}
+            onMove={(key, dir) => onMovePhoto(section.id, key, dir)}
+            busy={busy}
           />
 
           <div className="flex gap-2">

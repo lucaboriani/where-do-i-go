@@ -200,7 +200,7 @@ export interface EntrySaveSeed {
   /** Absent means CREATE. Present means EDIT, and its `etag` is the one from
    *  THE READ THAT PRODUCED THIS STATE (§10). */
   initial: { entry: Entry; etag: string | null } | undefined;
-  /** The nineteen values the form is. */
+  /** The twenty values the form is. */
   values: EntryFormState;
   /** The fifteen the draft is — the SAME object `useEntryDraft` was given, so
    *  that what `settle` is told was sent is what the entry was built from. */

@@ -104,7 +104,7 @@ export default function EntryEditor({
 }: EntryEditorProps) {
   const existing = initial?.entry;
 
-  /** THE NINETEEN VALUES THE FORM IS, as one reducer, with every seeding decision
+  /** THE TWENTY VALUES THE FORM IS, as one reducer, with every seeding decision
    *  in `initialEntryFormState`: ./state/notes.md#guard-inside-the-transition
    *  NOT DESTRUCTURED ANY MORE: hooks/studio/notes.md#the-seventeen-names-came-back-together */
   const tripIris = trips.map((choice) => choice.iri);
@@ -253,6 +253,16 @@ export default function EntryEditor({
             onRemove={form.removeSection}
             onMove={form.moveSection}
             onPicked={attachAll}
+            /* A click is not a form `change`, so these two arm the autosave
+               themselves, as a field edit does through `onChange`. */
+            onRemovePhoto={(sectionId, key) => {
+              form.removePhoto(sectionId, key);
+              markTouched();
+            }}
+            onMovePhoto={(sectionId, key, dir) => {
+              form.movePhoto(sectionId, key, dir);
+              markTouched();
+            }}
           />
 
           <WhenFields

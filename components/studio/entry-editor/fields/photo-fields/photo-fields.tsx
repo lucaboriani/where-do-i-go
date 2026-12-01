@@ -4,7 +4,7 @@
  * are the editor's. ./notes.md#props-only
  */
 
-import Field, { CONTROL } from "../../field";
+import Field, { BUTTON, CONTROL } from "../../field";
 import type { PhotoSlot } from "../../state/actions";
 
 export interface PhotoFieldsProps {
@@ -23,9 +23,75 @@ export interface PhotoFieldsProps {
    * all at once and `lib/media/pipeline.ts` serialises the decodes.
    */
   onPicked: (files: readonly File[]) => void;
+  /** Remove a ready or failed row; move a ready row past its ready neighbour. */
+  onRemove: (key: string) => void;
+  onMove: (key: string, dir: "left" | "right") => void;
+  /** A save is running: every row button and the picker hold still. */
+  busy?: boolean;
 }
 
-export default function PhotoFields({ id, slots, disabled = false, onPicked }: PhotoFieldsProps) {
+/** One row's three buttons. Names are visible text plus an `sr-only` span —
+ *  never `aria-label`: ./notes.md#the-row-buttons-are-named-by-text */
+function RowButtons({
+  slot,
+  slots,
+  busy,
+  onRemove,
+  onMove,
+}: {
+  slot: PhotoSlot;
+  slots: readonly PhotoSlot[];
+  busy: boolean;
+  onRemove: (key: string) => void;
+  onMove: (key: string, dir: "left" | "right") => void;
+}) {
+  const ready = slots.filter((s) => s.state === "ready").map((s) => s.key);
+  const at = ready.indexOf(slot.key);
+  const name = <span className="sr-only">{`photo ${slot.name}`}</span>;
+  return (
+    <div className="flex gap-2">
+      <button
+        type="button"
+        className={BUTTON}
+        disabled={busy || (slot.state !== "ready" && slot.state !== "failed")}
+        onClick={() => onRemove(slot.key)}
+      >
+        {"Remove "}
+        {name}
+      </button>
+      <button
+        type="button"
+        className={BUTTON}
+        disabled={busy || at <= 0}
+        onClick={() => onMove(slot.key, "left")}
+      >
+        {"Move "}
+        {name}
+        {" left"}
+      </button>
+      <button
+        type="button"
+        className={BUTTON}
+        disabled={busy || at === -1 || at === ready.length - 1}
+        onClick={() => onMove(slot.key, "right")}
+      >
+        {"Move "}
+        {name}
+        {" right"}
+      </button>
+    </div>
+  );
+}
+
+export default function PhotoFields({
+  id,
+  slots,
+  disabled = false,
+  onPicked,
+  onRemove,
+  onMove,
+  busy = false,
+}: PhotoFieldsProps) {
   return (
     <>
       {/* THE PICKER, AND IT UPLOADS AS SOON AS SOMETHING IS PICKED — the bytes
@@ -42,7 +108,7 @@ export default function PhotoFields({ id, slots, disabled = false, onPicked }: P
           type="file"
           accept="image/*"
           multiple
-          disabled={disabled}
+          disabled={disabled || busy}
           className={CONTROL}
           aria-describedby={`${id}-hint`}
           onChange={(event) => {
@@ -61,7 +127,7 @@ export default function PhotoFields({ id, slots, disabled = false, onPicked }: P
       {slots.length > 0 && (
         <ul className="grid gap-2">
           {slots.map((slot) => (
-            <li key={slot.key} className="flex items-center gap-3">
+            <li key={slot.key} className="flex flex-wrap items-center gap-3">
               {slot.state === "ready" && (
                 /* FROM THE POD, NOT FROM `URL.createObjectURL`, and A PLAIN <img>
                    rather than next/image — the disable below is that decision:
@@ -88,6 +154,13 @@ export default function PhotoFields({ id, slots, disabled = false, onPicked }: P
                       : `${slot.name} is attached to this entry.`}
                 </p>
               )}
+              <RowButtons
+                slot={slot}
+                slots={slots}
+                busy={busy}
+                onRemove={onRemove}
+                onMove={onMove}
+              />
             </li>
           ))}
         </ul>

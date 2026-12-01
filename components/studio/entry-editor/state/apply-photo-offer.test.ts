@@ -27,6 +27,7 @@ const blank: EntryFormState = {
   occurredAuthor: { kind: "nobody" },
   offsetAuthor: { kind: "nobody" },
   offsetGuess: false,
+  removedPhotoUrls: [],
 };
 
 const one = { key: "photo-0", name: "first.jpg" };
