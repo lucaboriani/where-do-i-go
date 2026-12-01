@@ -9,14 +9,15 @@
 
 import { readFileSync } from "node:fs";
 import { StrictMode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { DY, NS, STATUS } from "@/lib/vocab";
 import { server } from "@/test/msw";
 import { triples } from "@/test/graph";
 import { computeIndexFromRows, serialiseIndex } from "@/lib/pod/index-model";
 import { tripIndexUrl } from "@/lib/pod/read";
+import { describe as describePodError } from "@/lib/pod/result";
 import type { JSX } from "react";
 import type { Status } from "@/lib/pod/schema";
 import type { StudioSessionLike } from "@/lib/studio/session";
@@ -320,5 +321,145 @@ describe("EntriesList", () => {
     const button = await screen.findByRole("button", { name: /publish/i });
     expect(button).toBeDisabled();
     expect(screen.getByText(/not published yet/i)).toBeInTheDocument();
+  });
+});
+
+/* ═══════════════════════════════════════════ row Delete (Task 6, RED) ══ */
+
+const del = vi.hoisted(() => ({ deleteEntry: vi.fn(), clearDraft: vi.fn() }));
+vi.mock("@/lib/pod/delete", () => ({ deleteEntry: del.deleteEntry }));
+vi.mock("@/lib/studio/drafts", async (orig) => ({
+  ...(await orig<typeof import("@/lib/studio/drafts")>()),
+  clearDraft: del.clearDraft,
+}));
+
+const TITLE = "Arrival day";
+const ENTRY_DOC = `${ENTRIES_URL}arrival.ttl`;
+const DELETE_OK = { failed: null, deletedEntries: [ENTRY_DOC], mediaKept: false };
+
+function stubDialog() {
+  const proto = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+  proto.showModal = function (this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  proto.close = function (this: HTMLDialogElement) {
+    this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
+  };
+}
+
+async function renderArrival() {
+  await podWith([
+    { slug: "arrival", headline: TITLE, status: "published" },
+    { slug: "other", headline: "Another day", status: "published" },
+  ]);
+  const EntriesList = await loadEntriesList();
+  render(
+    <EntriesList
+      session={fakeSession()}
+      podRoot={POD}
+      tripSlug={TRIP_SLUG}
+      tripStatus="published"
+    />,
+  );
+  const link = await screen.findByRole("link", { name: TITLE });
+  return link.closest("li") as HTMLElement;
+}
+
+const rowDelete = (row: HTMLElement) => within(row).getByRole("button", { name: "Delete" });
+const dialogButton = (name: string) =>
+  within(screen.getByRole("dialog")).getByRole("button", { name });
+
+describe("EntriesList — Delete", () => {
+  beforeEach(() => {
+    stubDialog();
+    del.deleteEntry.mockReset();
+    del.clearDraft.mockReset();
+  });
+
+  it("asks with the exact prompt", async () => {
+    const row = await renderArrival();
+    fireEvent.click(rowDelete(row));
+    expect(
+      within(screen.getByRole("dialog")).getByText(`Delete "${TITLE}" and its photos?`),
+    ).toBeInTheDocument();
+  });
+
+  it("Cancel deletes nothing and keeps the row", async () => {
+    const row = await renderArrival();
+    fireEvent.click(rowDelete(row));
+    fireEvent.click(dialogButton("Cancel"));
+    expect(del.deleteEntry).not.toHaveBeenCalled();
+    expect(screen.getByRole("link", { name: TITLE })).toBeInTheDocument();
+  });
+
+  it("Confirm calls deleteEntry once with podRoot, tripSlug and entrySlug, then hides the row", async () => {
+    del.deleteEntry.mockResolvedValue(DELETE_OK);
+    const row = await renderArrival();
+    fireEvent.click(rowDelete(row));
+    fireEvent.click(dialogButton("Delete"));
+
+    await waitFor(() => expect(screen.queryByRole("link", { name: TITLE })).not.toBeInTheDocument());
+    expect(del.deleteEntry).toHaveBeenCalledTimes(1);
+    expect(del.deleteEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ podRoot: POD, tripSlug: TRIP_SLUG, entrySlug: "arrival" }),
+    );
+    expect(screen.getByRole("link", { name: "Another day" })).toBeInTheDocument();
+  });
+
+  it("disables the row's Delete while pending, so it cannot run twice", async () => {
+    let finish: (v: unknown) => void = () => {};
+    del.deleteEntry.mockReturnValue(new Promise((r) => (finish = r)));
+    const row = await renderArrival();
+    const button = rowDelete(row);
+    fireEvent.click(button);
+    fireEvent.click(dialogButton("Delete"));
+
+    await waitFor(() => expect(button).toBeDisabled());
+    fireEvent.click(button);
+    expect(del.deleteEntry).toHaveBeenCalledTimes(1);
+    finish(DELETE_OK);
+    await waitFor(() => expect(screen.queryByRole("link", { name: TITLE })).not.toBeInTheDocument());
+    expect(del.deleteEntry).toHaveBeenCalledTimes(1);
+  });
+
+  it("on failure shows the step and the reason in an alert, and keeps the row", async () => {
+    const error = { kind: "http" as const, url: ENTRY_DOC, status: 500 };
+    del.deleteEntry.mockResolvedValue({ failed: { step: "entry", url: ENTRY_DOC, error } });
+    const row = await renderArrival();
+    fireEvent.click(rowDelete(row));
+    fireEvent.click(dialogButton("Delete"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      `Delete stopped at entry: ${describePodError(error)}. Run it again to finish.`,
+    );
+    expect(screen.getByRole("link", { name: TITLE })).toBeInTheDocument();
+    expect(del.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it("clears the local draft for the deleted entry, keyed by the signed-in WebID", async () => {
+    del.deleteEntry.mockResolvedValue(DELETE_OK);
+    const row = await renderArrival();
+    fireEvent.click(rowDelete(row));
+    fireEvent.click(dialogButton("Delete"));
+
+    await waitFor(() => expect(del.clearDraft).toHaveBeenCalledTimes(1));
+    expect(del.clearDraft).toHaveBeenCalledWith(expect.anything(), {
+      webId: OWNER,
+      scope: ENTRY_DOC,
+    });
+  });
+
+  it("says when photos were kept because the Pod could not be fully read", async () => {
+    del.deleteEntry.mockResolvedValue({ ...DELETE_OK, mediaKept: true });
+    const row = await renderArrival();
+    fireEvent.click(rowDelete(row));
+    fireEvent.click(dialogButton("Delete"));
+
+    expect(
+      await screen.findByText(
+        "Deleted. Some photos were kept because part of your Pod could not be read.",
+      ),
+    ).toBeInTheDocument();
   });
 });
