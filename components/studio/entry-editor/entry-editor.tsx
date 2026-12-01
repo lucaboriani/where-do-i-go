@@ -139,6 +139,8 @@ export default function EntryEditor({
     values: form.values,
     text,
     fuzzed: gate.fuzzed,
+    podRoot,
+    onPruned: form.prunedPhotos,
   });
 
   /** THE PUBLISH CONTROL's own trip, found the same way `useEntrySave` finds
@@ -253,6 +255,7 @@ export default function EntryEditor({
             onRemove={form.removeSection}
             onMove={form.moveSection}
             onPicked={attachAll}
+            busy={saving}
             /* A click is not a form `change`, so these two arm the autosave
                themselves, as a field edit does through `onChange`. */
             onRemovePhoto={(sectionId, key) => {

@@ -36,6 +36,7 @@ function props(over: Partial<PhotoFieldsProps> = {}): PhotoFieldsProps {
     onPicked: vi.fn(),
     onRemove: vi.fn(),
     onMove: vi.fn(),
+    busy: false,
     ...over,
   };
 }

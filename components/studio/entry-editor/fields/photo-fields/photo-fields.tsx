@@ -27,7 +27,7 @@ export interface PhotoFieldsProps {
   onRemove: (key: string) => void;
   onMove: (key: string, dir: "left" | "right") => void;
   /** A save is running: every row button and the picker hold still. */
-  busy?: boolean;
+  busy: boolean;
 }
 
 /** One row's three buttons. Names are visible text plus an `sr-only` span —
@@ -90,7 +90,7 @@ export default function PhotoFields({
   onPicked,
   onRemove,
   onMove,
-  busy = false,
+  busy,
 }: PhotoFieldsProps) {
   return (
     <>

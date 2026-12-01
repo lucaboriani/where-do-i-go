@@ -19,7 +19,7 @@ export interface SectionsFieldProps {
   onRemovePhoto: (sectionId: string, key: string) => void;
   onMovePhoto: (sectionId: string, key: string, dir: "left" | "right") => void;
   /** A save is running; passed through to every section's photos. */
-  busy?: boolean;
+  busy: boolean;
 }
 
 export default function SectionsField({
@@ -31,7 +31,7 @@ export default function SectionsField({
   onPicked,
   onRemovePhoto,
   onMovePhoto,
-  busy = false,
+  busy,
 }: SectionsFieldProps) {
   return (
     <div className="grid gap-6">
