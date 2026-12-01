@@ -187,3 +187,30 @@ describe("the photo group announces what each picked file is doing", () => {
     expect(screen.queryByRole("region")).toBeNull();
   });
 });
+
+describe("the photo group's row buttons", () => {
+  const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+  const slots: PhotoSlot[] = [
+    ready("a.jpg"),
+    { key: "k-bad", name: "bad.jpg", state: "failed", message: "too large" },
+    ready("b.jpg"),
+  ];
+
+  it("lets a failed row be removed but never moved", () => {
+    render(<PhotoFields {...props({ slots })} />);
+
+    expect(button("Remove photo bad.jpg").disabled).toBe(false);
+    expect(button("Move photo bad.jpg left").disabled).toBe(true);
+    expect(button("Move photo bad.jpg right").disabled).toBe(true);
+    // The anchor: the ready rows either side of it can move.
+    expect(button("Move photo a.jpg right").disabled).toBe(false);
+  });
+
+  it("disables every button while busy", () => {
+    render(<PhotoFields {...props({ slots, busy: true })} />);
+
+    const rows = screen.getAllByRole("button") as HTMLButtonElement[];
+    expect(rows).toHaveLength(9);
+    expect(rows.every((b) => b.disabled)).toBe(true);
+  });
+});

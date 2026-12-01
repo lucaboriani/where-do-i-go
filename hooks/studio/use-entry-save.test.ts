@@ -627,8 +627,65 @@ describe("useEntrySave — pruning the removed photos", () => {
     });
     expect(prune).toHaveBeenCalledTimes(1);
     expect(onPruned).not.toHaveBeenCalled();
-    expect(result.current.outcome?.text).toBe(PRUNE_NOTE);
+    // Appended to the clean save's text, which still says published.
+    expect(result.current.outcome?.tone).toBe("ok");
+    expect(result.current.outcome?.text).toMatch(/^Saved and published\./);
+    expect(result.current.outcome?.text?.endsWith(` ${PRUNE_NOTE}`)).toBe(true);
     expect(PRUNE_NOTE).toBe("Saved. Some removed photos could not be cleaned from your Pod.");
+  });
+
+  it("appends the note to the draft wording too", async () => {
+    prune.mockResolvedValue({ ok: true, deleted: [], kept: true });
+    const { result } = mount({ values: values({ status: "draft", removedPhotoUrls: REMOVED }) });
+    await act(async () => {
+      await result.current.save(vi.fn());
+    });
+    expect(prune).toHaveBeenCalledTimes(1);
+    expect(result.current.outcome?.text).toMatch(/^Saved as a draft\./);
+    expect(result.current.outcome?.text?.endsWith(` ${PRUNE_NOTE}`)).toBe(true);
+  });
+
+  it.each(["decoding", "uploading"] as const)(
+    "does not prune while a slot is %s, and keeps the list",
+    async (state) => {
+      const onPruned = vi.fn();
+      const busy: PhotoSlot = { key: "busy", name: "busy.jpg", state };
+      const { result } = mount({
+        values: values({
+          removedPhotoUrls: REMOVED,
+          sections: [
+            { id: "a", text: "Morning", slots: [readySlot("p1")] },
+            { id: "b", text: "Evening", slots: [busy] },
+          ],
+        }),
+        onPruned,
+      });
+      await act(async () => {
+        await result.current.save(vi.fn());
+      });
+      expect(save, "the anchor: a full save ran").toHaveBeenCalledTimes(1);
+      expect(result.current.outcome?.tone).toBe("ok");
+      expect(prune).not.toHaveBeenCalled();
+      expect(onPruned, "the list is kept for the next save").not.toHaveBeenCalled();
+    },
+  );
+
+  it("never prunes a URL a ready slot in the form still holds", async () => {
+    const onPruned = vi.fn();
+    const p1 = [`${POD}/travel/media/p1/web.jpg`];
+    const { result } = mount({
+      values: values({
+        removedPhotoUrls: [...REMOVED, ...p1],
+        // p0 was removed, then picked again: the same content-addressed URL.
+        sections: [{ id: "a", text: "Morning", slots: [readySlot("p0")] }],
+      }),
+      onPruned,
+    });
+    await act(async () => {
+      await result.current.save(vi.fn());
+    });
+    expect(prune).toHaveBeenCalledTimes(1);
+    expect(prune).toHaveBeenCalledWith(session.fetch, POD, [REMOVED[1], ...p1]);
   });
 
   it("stays `saving`, with no outcome yet, until the prune resolves", async () => {
@@ -660,7 +717,7 @@ describe("useEntrySave — pruning the removed photos", () => {
     expect(prune).toHaveBeenCalledTimes(1);
     expect(result.current.saving).toBe(false);
     expect(onPruned).not.toHaveBeenCalled();
-    expect(result.current.outcome?.text).toBe(PRUNE_NOTE);
+    expect(result.current.outcome?.text?.endsWith(` ${PRUNE_NOTE}`)).toBe(true);
   });
 
   it("does not prune when nothing was removed", async () => {

@@ -78,6 +78,17 @@ function entryUrlIn(trip: EditorTrip, slug: string): string {
   return `${container}${encodeURIComponent(slug)}.ttl`;
 }
 
+/** The removed URLs safe to prune now: none while a pick is in flight, and
+ *  never one a ready slot still holds: ./notes.md#pruning-after-a-save */
+function prunable(sections: readonly SectionDraft[], removed: readonly string[]): string[] {
+  const slots = sections.flatMap((section) => section.slots);
+  if (slots.some((slot) => slot.state === "decoding" || slot.state === "uploading")) return [];
+  const held = new Set(
+    attachedOf(slots).flatMap((photo) => [photo.contentUrl, photo.thumbnailUrl]),
+  );
+  return removed.filter((url) => !held.has(url));
+}
+
 /** Deletes the removed photos' files; `false` keeps the list for the next save.
  *  A throw counts as a failure: the save itself already succeeded. */
 async function pruned(
@@ -295,7 +306,7 @@ export function useEntrySave({
     // leaving it up would also let a caller mistake it for this save's.
     setOutcome(null);
     // Snapshot at Save: a photo removed mid-save waits for the next one.
-    const removed = values.removedPhotoUrls;
+    const removed = prunable(values.sections, values.removedPhotoUrls);
 
     /** A TITLE OVER NOTHING IS STILL NOTHING TO SAVE: `sectionsFor` below would
      *  otherwise drop every section and hand `saveEntry` an empty list with no
@@ -443,7 +454,7 @@ export function useEntrySave({
       setProvenance({ created, datePublished });
     }
     const announced = announce(report, status);
-    setOutcome(pruneNote ? { ...announced, text: PRUNE_NOTE } : announced);
+    setOutcome(pruneNote ? { ...announced, text: `${announced.text} ${PRUNE_NOTE}` } : announced);
   }
   return { target, addressFixed, outcome, saving, save };
 }

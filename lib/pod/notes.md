@@ -1251,8 +1251,10 @@ never a listed thing that 404s. The first revalidate's failure is ignored; the l
   the trip and all its entries, then each entry's unused media before that entry. A trip already
   gone (404) is a resume, not a stop: the rest still runs, each step 404-tolerant.
 - **`pruneUnusedMedia`** (photos removed in an edit) is the same scan with an empty skip list,
-  run after the save. A section removal or an unsaved draft elsewhere can still reference a
-  pruned file, as with `deleteEntry`; an incomplete scan keeps everything (`kept: true`).
+  run after the save. As with `deleteEntry`, the scan reads only what is on the Pod, so it can
+  delete a file that is still referenced by an unsaved draft in another tab, or by a stale
+  `dy:thumbnail` on another entry's index row left by an earlier failed index step. That risk is
+  accepted. An incomplete scan keeps everything (`kept: true`).
 - `mediaContainerOf` restates `lib/media/upload.ts`'s trailing-slash root rule rather than
   importing it: that import would pull `access.ts` and the media targets into this module's graph.
 

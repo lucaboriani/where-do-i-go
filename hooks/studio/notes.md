@@ -1524,11 +1524,16 @@ lives in the list. `pending` is never reset on success: the row is gone.
 ## pruning after a save
 
 `values.removedPhotoUrls` is read when Save is pressed; a photo removed while the
-save runs waits for the next save. The prune (`pruneUnusedMedia`, lib/pod/delete.ts)
+save runs waits for the next save. Two filters apply to that snapshot (`prunable`).
+While any slot is `decoding` or `uploading` nothing is pruned: a re-pick of a removed
+photo writes the same content-addressed URL, and deleting it mid-upload would orphan
+the new slot. The list is kept for the next save. And a URL that a `ready` slot
+anywhere in the form still holds is dropped from the snapshot (it stays in the list),
+for the same reason after the upload has finished. The prune (`pruneUnusedMedia`, lib/pod/delete.ts)
 runs only when `report.failed === undefined` — an entry written but not indexed may
 still be what the index shows, so its old photos stay. It runs inside the save's
 `try`, so `saving` (and with it every photo control) holds until it finishes and the
 `finally` still clears it. It never fails the save: `{ ok: false }`, `kept` (the
-reference scan was incomplete) or a throw keep the list for the next save and swap
-the clean save's status text for the prune note. Only a clean prune calls
+reference scan was incomplete) or a throw keep the list for the next save and append
+the prune note to the clean save's status text, which keeps its published/draft wording. Only a clean prune calls
 `onPruned`, which drops the URLs from the form. The outcome is set once, after it.

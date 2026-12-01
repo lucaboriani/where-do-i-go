@@ -214,7 +214,8 @@ describe("entry editor — pruning a removed photo's files after Save", () => {
     await editTwoPhotos();
     fireEvent.click(button("Remove photo Torii"));
     await saveAndSettle();
-    expect(screen.getByText(PRUNE_NOTE)).toBeInTheDocument();
+    expect(outcomeText()).toMatch(/^Saved and published\./);
+    expect(outcomeText().endsWith(` ${PRUNE_NOTE}`)).toBe(true);
 
     prune.mockResolvedValue({ ok: true, deleted: [], kept: false });
     await saveAndSettle();
