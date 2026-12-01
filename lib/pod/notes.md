@@ -1245,5 +1245,10 @@ never a listed thing that 404s. The first revalidate's failure is ignored; the l
   parsed photos there is no way to know which containers were its own. Network and non-404 HTTP
   failures stop instead — the entry may be fine and the Pod unreachable.
 - **404 is done** everywhere, so a second run after success or a partial failure converges.
+- **The scan is not atomic.** A save in another tab after the scan can reference a container this
+  run then deletes; the Pod has no lock, so that photo is lost.
+- **`deleteTrip`** follows §10 *Deleting*: one scan for every entry photo and the cover, skipping
+  the trip and all its entries, then each entry's unused media before that entry. A trip already
+  gone (404) is a resume, not a stop: the rest still runs, each step 404-tolerant.
 - `mediaContainerOf` restates `lib/media/upload.ts`'s trailing-slash root rule rather than
   importing it: that import would pull `access.ts` and the media targets into this module's graph.

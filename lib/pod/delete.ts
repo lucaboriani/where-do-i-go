@@ -1,12 +1,16 @@
 /** Deleting from the Pod. STUDIO ONLY, fenced like write.ts. Hide first, then
  *  unused media, then the document; 404 is done, so a re-run resumes.
  *  ./notes.md#deleting */
+import { readDiaryWithEtag, removeTripFromDiary } from "./diary";
 import { computeIndexFromRows, rowOfIndexEntry, serialiseIndex } from "./index-model";
 import {
+  diaryUrl,
+  entriesContainerUrl,
   entryUrl,
   readEntryWithEtag,
   readTrip,
   readTripIndexWithEtag,
+  readTripWithEtag,
   tripIndexUrl,
   tripUrl,
 } from "./read";
@@ -29,6 +33,7 @@ type DeleteBase = {
   now?: () => Date;
 };
 export type DeleteEntryOptions = DeleteBase & { entrySlug: string };
+export type DeleteTripOptions = DeleteBase;
 
 class Stop {
   constructor(
@@ -38,6 +43,7 @@ class Stop {
   ) {}
 }
 const CONCURRENCY = 12;
+const TAG_BATCH = 20;
 const isGone = (e: PodError) => e.kind === "http" && e.status === 404;
 const withSlash = (root: string) => (root.endsWith("/") ? root : `${root}/`);
 // Same rule as mediaContainer in lib/media/upload.ts; not imported, so this module
@@ -90,12 +96,16 @@ export async function mediaInUse(
       if (container) inUse.add(container);
     }
   };
-  const trips = take(await listContainer(fetch, new URL("travel/trips/", withSlash(podRoot)).href));
-  const tripDirs = (trips ?? []).filter((u) => u.endsWith("/"));
-  const listings = await inBatches(tripDirs, async (dir) => {
-    if (!skip.has(`${dir}trip.ttl`))
-      use([take(await readTrip(`${dir}trip.ttl`, { fetch }))?.coverImage]);
-    return take(await listContainer(fetch, `${dir}entries/`)) ?? [];
+  const root = withSlash(podRoot);
+  const tripsRoot = new URL("travel/trips/", root).href;
+  const trips = take(await listContainer(fetch, tripsRoot)) ?? [];
+  const slugs = trips
+    .filter((u) => u.startsWith(tripsRoot) && /^[^/]+\/$/.test(u.slice(tripsRoot.length)))
+    .map((u) => decodeURIComponent(u.slice(tripsRoot.length, -1)));
+  const listings = await inBatches(slugs, async (slug) => {
+    const trip = tripUrl(root, slug);
+    if (!skip.has(trip)) use([take(await readTrip(trip, { fetch }))?.coverImage]);
+    return take(await listContainer(fetch, entriesContainerUrl(root, slug))) ?? [];
   });
   const entries = listings.flat().filter((u) => u.endsWith(".ttl") && !skip.has(u));
   await inBatches(entries, async (url) => {
@@ -118,16 +128,25 @@ async function deleteMediaContainer(fetch: PodFetch, container: string): Promise
   if (!removed.ok) throw new Stop("media", container, removed.error);
 }
 
-/** Returns whether any candidate was kept because the scan was incomplete. */
-async function deleteUnusedMedia(fetch: PodFetch, podRoot: string, urls: string[], skip: string[]) {
-  const candidates = new Set(
-    urls.map((u) => mediaContainerOf(podRoot, u)).filter((c) => c !== null),
-  );
-  if (candidates.size === 0) return false;
+const containersOf = (podRoot: string, urls: string[]) =>
+  new Set(urls.map((u) => mediaContainerOf(podRoot, u)).filter((c) => c !== null));
+
+/** The candidates' containers nothing outside `skip` uses; null if the scan was incomplete. */
+async function unusedMedia(fetch: PodFetch, podRoot: string, urls: string[], skip: string[]) {
+  const candidates = containersOf(podRoot, urls);
+  if (candidates.size === 0) return new Set<string>();
   const scan = await mediaInUse(fetch, podRoot, new Set(skip));
-  if (!scan.complete) return true;
-  for (const c of candidates) if (!scan.inUse.has(c)) await deleteMediaContainer(fetch, c);
-  return false;
+  return scan.complete ? new Set([...candidates].filter((c) => !scan.inUse.has(c))) : null;
+}
+
+async function deleteMediaOf(
+  fetch: PodFetch,
+  podRoot: string,
+  urls: string[],
+  unused: Set<string>,
+) {
+  for (const c of containersOf(podRoot, urls))
+    if (unused.has(c)) await deleteMediaContainer(fetch, c);
 }
 
 /** Remove the entry's row from `entries.ttl`. No index, or no row: no write. */
@@ -144,23 +163,34 @@ async function unlistEntry(opts: DeleteEntryOptions, url: string): Promise<void>
     throw new Stop("index", indexUrl, { kind: "shape", url: indexUrl, issues: ["no ETag"] });
   const stamp = (opts.now ?? (() => new Date()))().toISOString().replace("Z", "+00:00");
   const tripIri = `${tripUrl(opts.podRoot, opts.tripSlug)}#it`;
-  const body = await serialiseIndex(indexUrl, tripIri, computeIndexFromRows(kept), stamp);
+  const body = await serialiseIndex(indexUrl, tripIri, computeIndexFromRows(kept), stamp).catch(
+    (cause: unknown) => {
+      const issues = [cause instanceof Error ? cause.message : String(cause)];
+      throw new Stop("index", indexUrl, { kind: "shape", url: indexUrl, issues });
+    },
+  );
   const written = await putGuarded(opts.fetch, indexUrl, body, { etag });
   if (!written.ok) throw new Stop("index", indexUrl, written.error);
 }
 
 /** The entry and its ETag; `null` entry when gone or unreadable (then `etag` is null). */
-async function readForDelete(fetch: PodFetch, url: string) {
+async function readForDelete(fetch: PodFetch, url: string, step: DeleteStep = "entry") {
   const read = await readEntryWithEtag(url, { fetch });
   if (read.ok) {
     if (read.value.etag === null)
-      throw new Stop("entry", url, { kind: "shape", url, issues: ["no ETag"] });
+      throw new Stop(step, url, { kind: "shape", url, issues: ["no ETag"] });
     return { entry: read.value.entry, etag: read.value.etag, unreadable: false };
   }
   if (read.error.kind === "network" || (read.error.kind === "http" && !isGone(read.error))) {
-    throw new Stop("entry", url, read.error);
+    throw new Stop(step, url, read.error);
   }
   return { entry: null, etag: null, unreadable: !isGone(read.error) };
+}
+
+/** Under the read's ETag, or HEAD + If-Match when there was none to read. */
+async function removeDoc(fetch: PodFetch, url: string, etag: string | null, step: DeleteStep) {
+  const removed = etag ? await deleteGuarded(fetch, url, etag) : await deleteCurrent(fetch, url);
+  if (!removed.ok) throw new Stop(step, url, removed.error);
 }
 
 async function revalidateOrStop(opts: DeleteBase, tags: string[], url: string): Promise<void> {
@@ -180,18 +210,116 @@ export async function deleteEntry(opts: DeleteEntryOptions): Promise<DeleteRepor
     await unlistEntry(opts, url);
     await revalidateOrStop(opts, tags, url).catch(() => undefined);
     const urls = entry ? photoUrlsOf(entry) : [];
-    const mediaKept =
-      unreadable || (await deleteUnusedMedia(opts.fetch, opts.podRoot, urls, [url]));
-    const removed = etag
-      ? await deleteGuarded(opts.fetch, url, etag)
-      : await deleteCurrent(opts.fetch, url);
-    if (!removed.ok) throw new Stop("entry", url, removed.error);
+    const unused = await unusedMedia(opts.fetch, opts.podRoot, urls, [url]);
+    await deleteMediaOf(opts.fetch, opts.podRoot, urls, unused ?? new Set());
+    await removeDoc(opts.fetch, url, etag, "entry");
     await revalidateOrStop(opts, tags, url);
-    return { failed: null, deletedEntries: [url], mediaKept };
+    return { failed: null, deletedEntries: [url], mediaKept: unreadable || unused === null };
   } catch (cause) {
-    if (cause instanceof Stop)
-      return { failed: { step: cause.step, url: cause.url, error: cause.error } };
-    const message = cause instanceof Error ? cause.message : String(cause);
-    return { failed: { step: "entry", url, error: { kind: "network", url, message } } };
+    return failedAt(cause, "entry", url);
   }
+}
+
+/** A Stop as its report; anything else, unexpected, as a network failure at `step`. */
+function failedAt(cause: unknown, step: DeleteStep, url: string): DeleteReport {
+  if (cause instanceof Stop)
+    return { failed: { step: cause.step, url: cause.url, error: cause.error } };
+  const message = cause instanceof Error ? cause.message : String(cause);
+  return { failed: { step, url, error: { kind: "network", url, message } } };
+}
+
+/** The trip's cover and ETag. Gone: nothing to read, the rest still runs (a resume). */
+async function readTripForDelete(fetch: PodFetch, url: string) {
+  const read = await readTripWithEtag(url, { fetch });
+  if (!read.ok && isGone(read.error)) return { cover: undefined, etag: null };
+  if (!read.ok) throw new Stop("trip", url, read.error);
+  if (!read.value.etag) throw new Stop("trip", url, { kind: "shape", url, issues: ["no ETag"] });
+  return { cover: read.value.trip.coverImage, etag: read.value.etag };
+}
+
+/** Drop the trip's `dy:trip` row from the diary, whatever its status. No diary: no write. */
+async function unlistTrip(fetch: PodFetch, podRoot: string, tripIri: string): Promise<void> {
+  const url = diaryUrl(podRoot);
+  const read = await readDiaryWithEtag(podRoot, { fetch });
+  if (!read.ok && isGone(read.error)) return;
+  if (!read.ok) throw new Stop("diary", url, read.error);
+  if (!read.value.diary.trips.includes(tripIri)) return;
+  const removed = await removeTripFromDiary({ fetch, podRoot, tripIri });
+  if (!removed.ok) throw new Stop("diary", url, removed.error);
+}
+
+/** Every entry document under `entries/`, read for its photos and ETag. Gone ones drop out. */
+async function scanEntries(fetch: PodFetch, dir: string) {
+  const listed = await listContainer(fetch, dir);
+  if (!listed.ok && isGone(listed.error)) return [];
+  if (!listed.ok) throw new Stop("entries", dir, listed.error);
+  const urls = listed.value.filter((u) => u.startsWith(dir) && u.endsWith(".ttl"));
+  const read = await inBatches(urls, async (url) => ({
+    url,
+    slug: decodeURIComponent(url.slice(dir.length, -".ttl".length)),
+    ...(await readForDelete(fetch, url, "entries")),
+  }));
+  return read.filter((e) => e.entry !== null || e.unreadable);
+}
+
+async function revalidateInBatches(opts: DeleteBase, tags: string[], url: string) {
+  for (let i = 0; i < tags.length; i += TAG_BATCH) {
+    await revalidateOrStop(opts, tags.slice(i, i + TAG_BATCH), url);
+  }
+}
+
+export async function deleteTrip(opts: DeleteTripOptions): Promise<DeleteReport> {
+  const { fetch, podRoot, tripSlug } = opts;
+  const trip = tripUrl(podRoot, tripSlug);
+  const dir = entriesContainerUrl(podRoot, tripSlug);
+  const tags = [TAGS.diary, TAGS.trip(tripSlug)];
+  try {
+    const { cover, etag } = await readTripForDelete(fetch, trip);
+    await unlistTrip(fetch, podRoot, `${trip}#it`);
+    await removeDoc(fetch, tripIndexUrl(podRoot, tripSlug), null, "index");
+    await revalidateOrStop(opts, tags, trip).catch(() => undefined);
+    const entries = await scanEntries(fetch, dir);
+    const photos = (e: (typeof entries)[number]) => (e.entry ? photoUrlsOf(e.entry) : []);
+    const skip = [trip, ...entries.map((e) => e.url)];
+    const unused = await unusedMedia(
+      fetch,
+      podRoot,
+      [...entries.flatMap(photos), cover ?? ""],
+      skip,
+    );
+    for (const e of entries) {
+      await deleteMediaOf(fetch, podRoot, photos(e), unused ?? new Set());
+      await removeDoc(fetch, e.url, e.etag, "entry");
+    }
+    await removeTripShell(fetch, podRoot, { trip, dir, etag, cover, unused });
+    await revalidateInBatches(
+      opts,
+      [...tags, ...entries.map((e) => TAGS.entry(tripSlug, e.slug))],
+      trip,
+    );
+    const mediaKept = unused === null || entries.some((e) => e.unreadable);
+    return { failed: null, deletedEntries: entries.map((e) => e.url), mediaKept };
+  } catch (cause) {
+    return failedAt(cause, "trip", trip);
+  }
+}
+
+type Shell = {
+  trip: string;
+  dir: string;
+  etag: string | null;
+  cover?: string;
+  unused: Set<string> | null;
+};
+
+/** `entries/`, the track, the cover if unused, `trip.ttl`, then the trip container. */
+async function removeTripShell(fetch: PodFetch, podRoot: string, s: Shell): Promise<void> {
+  const container = new URL("./", s.trip).href;
+  const gone = await deleteGuarded(fetch, s.dir, null);
+  if (!gone.ok) throw new Stop("trip", s.dir, gone.error);
+  await removeDoc(fetch, new URL("track.geojson", container).href, null, "trip");
+  await deleteMediaOf(fetch, podRoot, s.cover ? [s.cover] : [], s.unused ?? new Set());
+  await removeDoc(fetch, s.trip, s.etag, "trip");
+  const shell = await deleteGuarded(fetch, container, null);
+  if (!shell.ok) throw new Stop("trip", container, shell.error);
 }

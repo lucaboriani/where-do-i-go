@@ -10,7 +10,7 @@ said "six", and a reader reconciling a numeral against a list deletes the newest
 
 ```
 lib/studio/**   app/(studio)/**   components/studio/**   app/(public)/client-id.jsonld/**
-lib/media/**   lib/pod/write.ts   hooks/studio/**
+lib/media/**   lib/pod/write.ts   lib/pod/delete.ts   hooks/studio/**
 components/public/**   lib/map/**   hooks/map/**   hooks/trip/**
 app/(public)/page.tsx   scripts/seed-dev-pod.ts
 ```
