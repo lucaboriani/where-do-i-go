@@ -12,22 +12,36 @@ import {
   fakePipeline,
   fakeStorage,
   fakeStudioSession,
+  PHOTOS_LABEL,
   jpegFile,
+  outcomeText,
   parseDraft,
   pickPhoto,
+  podFake,
   registerEditorLifecycle,
   renderEditor,
   specEntry,
   tick,
   withFakeTimers,
 } from "./entry-editor.harness";
-import { describe, expect, it } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
 import type { Entry, Photo } from "@/lib/pod/schema";
 
+const prune = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/pod/delete", async (original) => ({
+  ...(await original<typeof import("@/lib/pod/delete")>()),
+  pruneUnusedMedia: prune,
+}));
+
 registerEditorLifecycle();
+
+beforeEach(() => {
+  prune.mockReset();
+  prune.mockResolvedValue({ ok: true, deleted: [], kept: false });
+});
 
 const MEDIA = `${POD}/travel/media`;
 
@@ -53,13 +67,15 @@ const button = (name: string) => sectionOne().getByRole("button", { name });
 const shownOrder = () => sectionOne().getAllByRole("img").map((img) => img.getAttribute("alt"));
 
 async function editTwoPhotos(storage?: ReturnType<typeof fakeStorage>["storage"]) {
+  const { session } = fakeStudioSession();
   const entry = withPhotos(await specEntry(), [TORII, DEER]);
-  await renderEditor(fakeStudioSession().session, {
+  await renderEditor(session, {
     initial: { entry, etag: '"entry-7"' },
     storage,
   });
   // THE ANCHOR: both photos are on screen, or nothing below is about them.
   expect(shownOrder()).toEqual(["Torii", "Deer"]);
+  return session;
 }
 
 describe("entry editor — a photo row's controls", () => {
@@ -154,5 +170,87 @@ describe("entry editor — removing or moving a photo arms the autosave", () => 
 
   it("after Move, the draft holds the photos in their new order", async () => {
     expect(await armedBy("Move photo Torii right")).toEqual([DEER.contentUrl, TORII.contentUrl]);
+  });
+});
+
+/* ─── Task 3: the removed photos' files are pruned after a full save ──────── */
+
+const TORII_URLS = [TORII.contentUrl, TORII.thumbnailUrl];
+const PRUNE_NOTE = "Saved. Some removed photos could not be cleaned from your Pod.";
+const save = () => fireEvent.click(screen.getByRole("button", { name: "Save entry" }));
+
+async function saveAndSettle() {
+  await act(async () => save());
+  await waitFor(() => expect(outcomeText()).not.toBe(""));
+}
+
+describe("entry editor — pruning a removed photo's files after Save", () => {
+  it("prunes the removed photo once after a full save, and not again on the next", async () => {
+    podFake();
+    const session = await editTwoPhotos();
+    fireEvent.click(button("Remove photo Torii"));
+    await saveAndSettle();
+    expect(prune).toHaveBeenCalledTimes(1);
+    expect(prune).toHaveBeenCalledWith(session.fetch, POD, TORII_URLS);
+    expect(outcomeText()).not.toContain(PRUNE_NOTE);
+
+    // onPruned emptied the list, so a second save has nothing to prune.
+    await saveAndSettle();
+    expect(prune).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not prune when the index step failed (RF3)", async () => {
+    const pod = podFake({ indexPut: 412 });
+    await editTwoPhotos();
+    fireEvent.click(button("Remove photo Torii"));
+    await saveAndSettle();
+    expect(pod.indexPut(), "the anchor: the save reached the index step").toBeDefined();
+    expect(prune).not.toHaveBeenCalled();
+  });
+
+  it("shows the note when the prune fails, and keeps the list for the next save", async () => {
+    prune.mockResolvedValue({ ok: false, error: { kind: "network", url: POD, message: "down" } });
+    podFake();
+    await editTwoPhotos();
+    fireEvent.click(button("Remove photo Torii"));
+    await saveAndSettle();
+    expect(screen.getByText(PRUNE_NOTE)).toBeInTheDocument();
+
+    prune.mockResolvedValue({ ok: true, deleted: [], kept: false });
+    await saveAndSettle();
+    expect(prune).toHaveBeenCalledTimes(2);
+    expect(prune.mock.calls[1][2], "the list survived the failed prune").toEqual(TORII_URLS);
+  });
+
+  it("holds the photo controls and the picker while the prune runs (RF4)", async () => {
+    let finish!: (r: unknown) => void;
+    prune.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    podFake();
+    await editTwoPhotos();
+    fireEvent.click(button("Remove photo Torii"));
+    const picker = sectionOne().getByLabelText(PHOTOS_LABEL);
+    // THE ALLOW-CASE: live before the save, so "disabled" below is about saving.
+    expect(button("Remove photo Deer")).toBeEnabled();
+    expect(picker).toBeEnabled();
+
+    await act(async () => save());
+    await waitFor(() => expect(prune).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Save entry" })).toBeDisabled();
+    expect(button("Remove photo Deer")).toBeDisabled();
+    expect(picker).toBeDisabled();
+    expect(outcomeText(), "the outcome waits for the prune").toBe("");
+
+    await act(async () => finish({ ok: true, deleted: [], kept: false }));
+    await waitFor(() => expect(outcomeText()).not.toBe(""));
+    expect(button("Remove photo Deer")).toBeEnabled();
+    expect(picker).toBeEnabled();
+  });
+
+  it("does not prune a save that removed nothing", async () => {
+    const pod = podFake();
+    await editTwoPhotos();
+    await saveAndSettle();
+    expect(pod.entryPut(), "the anchor: the save ran").toBeDefined();
+    expect(prune).not.toHaveBeenCalled();
   });
 });

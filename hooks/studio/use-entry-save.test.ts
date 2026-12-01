@@ -19,6 +19,8 @@ const save = vi.hoisted(() => vi.fn());
 const revalidate = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/pod/save-entry", () => ({ saveEntry: save }));
 vi.mock("@/lib/studio/revalidate", () => ({ revalidatePublicSite: revalidate }));
+const prune = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/pod/delete", () => ({ pruneUnusedMedia: prune }));
 
 afterEach(cleanup);
 
@@ -107,6 +109,8 @@ function seed(over: Partial<EntrySaveSeed> = {}): EntrySaveSeed {
     values: v,
     text: draftText(),
     fuzzed: vi.fn(() => GEO),
+    podRoot: POD,
+    onPruned: vi.fn(),
     ...over,
   };
 }
@@ -133,6 +137,8 @@ beforeEach(() => {
   save.mockReset();
   revalidate.mockReset();
   save.mockResolvedValue(report());
+  prune.mockReset();
+  prune.mockResolvedValue({ ok: true, deleted: [], kept: false });
 });
 
 describe("preconditionFor", () => {
@@ -551,5 +557,119 @@ describe("useEntrySave — what it remembers afterwards", () => {
       /stopped unexpectedly/i,
     );
     expect(result.current.outcome?.detail).toBe("the fetch blew up");
+  });
+});
+
+/* ─── entry-photo-edit Task 3: prune the removed photos after a full save ─── */
+
+const REMOVED = [`${POD}/travel/media/p0/web.jpg`, `${POD}/travel/media/p0/thumb.jpg`];
+const PRUNE_NOTE = "Saved. Some removed photos could not be cleaned from your Pod.";
+
+describe("useEntrySave — pruning the removed photos", () => {
+  it("prunes the snapshot taken at Save once the save fully succeeded, then reports it", async () => {
+    let release: (r: SaveEntryReport) => void = () => {};
+    save.mockReturnValue(new Promise<SaveEntryReport>((resolve) => (release = resolve)));
+    const onPruned = vi.fn();
+    const { result, rerender, props } = mount({
+      values: values({ removedPhotoUrls: REMOVED }),
+      onPruned,
+    });
+    let pending: Promise<void> | undefined;
+    await act(async () => {
+      pending = result.current.save(vi.fn());
+    });
+    // Removed AFTER Save was pressed: not this save's to prune.
+    const later = `${POD}/travel/media/p1/web.jpg`;
+    rerender({ ...props, values: values({ removedPhotoUrls: [...REMOVED, later] }) });
+    await act(async () => {
+      release(report());
+      await pending;
+    });
+    expect(prune).toHaveBeenCalledTimes(1);
+    expect(prune).toHaveBeenCalledWith(session.fetch, POD, REMOVED);
+    expect(onPruned).toHaveBeenCalledTimes(1);
+    expect(onPruned).toHaveBeenCalledWith(REMOVED);
+    expect(result.current.outcome?.tone).toBe("ok");
+    expect(result.current.outcome?.text).not.toBe(PRUNE_NOTE);
+  });
+
+  it.each([
+    ["index", ["entry", "access"], "rebuildIndex"],
+    ["revalidate", ["entry", "access", "index"], "retry"],
+  ] as const)("does not prune when the %s step failed (RF3)", async (step, completed, recovery) => {
+    save.mockResolvedValue(
+      report({
+        completed: [...completed],
+        failed: { step, error: { kind: "http", url: TRIP.indexUrl, status: 412 } },
+        recovery,
+      }),
+    );
+    const onPruned = vi.fn();
+    const { result } = mount({ values: values({ removedPhotoUrls: REMOVED }), onPruned });
+    await act(async () => {
+      await result.current.save(vi.fn());
+    });
+    // The anchor: the save itself ran and reported its own failure.
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(result.current.outcome?.tone).toBe("problem");
+    expect(prune).not.toHaveBeenCalled();
+    expect(onPruned, "the list is kept for the next save").not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a failed prune", { ok: false, error: { kind: "network", url: POD, message: "down" } }],
+    ["an incomplete scan", { ok: true, deleted: [], kept: true }],
+  ])("keeps the list and says the note after %s", async (_what, answer) => {
+    prune.mockResolvedValue(answer);
+    const onPruned = vi.fn();
+    const { result } = mount({ values: values({ removedPhotoUrls: REMOVED }), onPruned });
+    await act(async () => {
+      await result.current.save(vi.fn());
+    });
+    expect(prune).toHaveBeenCalledTimes(1);
+    expect(onPruned).not.toHaveBeenCalled();
+    expect(result.current.outcome?.text).toBe(PRUNE_NOTE);
+  });
+
+  it("stays `saving`, with no outcome yet, until the prune resolves", async () => {
+    let finish: (r: unknown) => void = () => {};
+    prune.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { result } = mount({ values: values({ removedPhotoUrls: REMOVED }) });
+    let pending: Promise<void> | undefined;
+    await act(async () => {
+      pending = result.current.save(vi.fn());
+    });
+    expect(prune, "the anchor: the prune is the thing in flight").toHaveBeenCalledTimes(1);
+    expect(result.current.saving).toBe(true);
+    expect(result.current.outcome, "the outcome is set once, after the prune").toBeNull();
+    await act(async () => {
+      finish({ ok: true, deleted: [], kept: false });
+      await pending;
+    });
+    expect(result.current.saving).toBe(false);
+    expect(result.current.outcome?.tone).toBe("ok");
+  });
+
+  it("still clears `saving` when the prune throws", async () => {
+    prune.mockRejectedValue(new Error("prune blew up"));
+    const onPruned = vi.fn();
+    const { result } = mount({ values: values({ removedPhotoUrls: REMOVED }), onPruned });
+    await act(async () => {
+      await result.current.save(vi.fn()).catch(() => {});
+    });
+    expect(prune).toHaveBeenCalledTimes(1);
+    expect(result.current.saving).toBe(false);
+    expect(onPruned).not.toHaveBeenCalled();
+  });
+
+  it("does not prune when nothing was removed", async () => {
+    const onPruned = vi.fn();
+    const { result } = mount({ onPruned });
+    await act(async () => {
+      await result.current.save(vi.fn());
+    });
+    expect(save, "the anchor: a full save ran").toHaveBeenCalledTimes(1);
+    expect(prune).not.toHaveBeenCalled();
+    expect(onPruned).not.toHaveBeenCalled();
   });
 });
