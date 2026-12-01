@@ -41,6 +41,10 @@ derivative reaches the Pod through — the media path's last mile, and the one c
 `lib/pod/`, not `lib/media/`, so the media glob does not reach it, and a change confined to it
 would slip the gate exactly as the worker would have.
 
+`lib/pod/delete.ts` rides on the same Pod-write seam, added 2026-12-01: every `If-Match` DELETE
+and the media-kept scan go through it, and `e2e/studio-delete.spec.ts` is the browser run that
+deletes a real trip from a real Pod and checks the dialog's layout, which jsdom cannot measure.
+
 `hooks/studio/**` is the React half of both seams, added 2026-09-12 when the hooks left the
 component folders. `use-photo-pipeline.ts` drives the media pipeline and `use-entry-save.ts` the
 §10 write sequence; before the move they sat inside `components/studio/**` and were gated by it,

@@ -19,8 +19,8 @@ type Problem = string;
 
 /** The four checks, in the page: no horizontal page overflow, every control
  *  inside the viewport width, every control at least MIN_TAP tall, every field
- *  at least MIN_INPUT_FONT. Scoped to `main` (the studio's own UI);
- *  invisible and visually-hidden nodes skipped. */
+ *  at least MIN_INPUT_FONT. Scoped to `main` and the pinned `header` (the
+ *  studio's own UI); invisible and visually-hidden nodes skipped. */
 async function layoutProblems(page: Page): Promise<Problem[]> {
   return page.evaluate(([minTap, vw, minFont]) => {
     const problems: string[] = [];
@@ -43,10 +43,11 @@ async function layoutProblems(page: Page): Promise<Problem[]> {
       return `<${tag}${type ? ` type=${type}` : ""}> "${text}"`;
     };
 
-    const main = document.querySelector("main");
-    if (!main) return [...problems, "no <main> on the page"];
-    const controls = main.querySelectorAll("a[href], button, input:not([type=hidden]), select, textarea");
-    if (controls.length === 0) problems.push("no controls found inside <main>");
+    if (!document.querySelector("main")) return [...problems, "no <main> on the page"];
+    const controls = document.querySelectorAll(
+      ":is(main, header) :is(a[href], button, input:not([type=hidden]), select, textarea)",
+    );
+    if (controls.length === 0) problems.push("no controls found inside <main> or <header>");
 
     for (const el of controls) {
       if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
