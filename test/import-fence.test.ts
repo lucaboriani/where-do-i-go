@@ -49,3 +49,40 @@ describe("the ACL import fence covers @inrupt/solid-client subpaths", () => {
     expect(ruleIds(msgs)).not.toContain("no-restricted-imports");
   });
 });
+
+// Here, not in guardrails.test.ts: that file sits at 997 of its 1000-line bound.
+// Mirrors its save-entry rows (~L724): three public paths, relative, `.ts`.
+describe("lib/pod/delete is fenced like lib/pod/write", () => {
+  const importing = (spec: string) =>
+    `import * as mod from "${spec}";\nexport default function T() { return <div>{String(mod)}</div>; }\n`;
+
+  it.each([
+    ["app/(public)/thing.tsx", "@/lib/pod/delete"],
+    ["components/public/thing.tsx", "@/lib/pod/delete"],
+    ["app/not-found.tsx", "@/lib/pod/delete"],
+    ["components/public/thing.tsx", "../../lib/pod/delete"],
+    ["app/(public)/trips/[slug]/page.tsx", "../../../../lib/pod/delete"],
+    ["app/(public)/thing.tsx", "@/lib/pod/delete.ts"],
+  ])("rejects %s importing %s", async (path, spec) => {
+    const control = spec.replace("delete", "save-entry");
+    expect(control, "control specifier must differ").not.toBe(spec);
+    expect(ruleIds(await lint(path, importing(control))), "control: save-entry is fenced here").toContain(
+      "no-restricted-imports",
+    );
+
+    const msgs = await lint(path, importing(spec));
+    expect(fatals(msgs)).toEqual([]);
+    const restricted = msgs.filter((m) => m.ruleId === "no-restricted-imports").map((m) => m.message);
+    expect(restricted.join("\n")).toContain(spec);
+  });
+
+  it.each([
+    ["app/(studio)/studio/page.tsx", "@/lib/pod/delete"],
+    ["components/studio/trip-list/trip-list.tsx", "@/lib/pod/delete"],
+    ["hooks/studio/use-delete.ts", "@/lib/pod/delete"],
+  ])("allows %s to import %s", async (path, spec) => {
+    const msgs = await lint(path, `import * as mod from "${spec}";\nexport default String(mod);\n`);
+    expect(fatals(msgs)).toEqual([]);
+    expect(ruleIds(msgs)).not.toContain("no-restricted-imports");
+  });
+});
