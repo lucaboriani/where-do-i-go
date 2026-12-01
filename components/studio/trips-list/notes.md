@@ -62,3 +62,15 @@ in the parent, rather than inside `PublishAction` on a value that could flip
 between renders, is what keeps this a Rules-of-Hooks-clean conditional: which
 component gets rendered may vary; which hooks one particular component calls
 may not.
+
+## delete
+
+`DeleteAction` sits in its own `<p>` under Publish; its `ConfirmDialog` is a
+sibling, never inside a `<p>`. The list owns the `deleted` set and the
+media-kept notice, because the row unmounts on success and a message in it
+would vanish. The row stays on failure; the delete is resumable by design
+(`lib/pod/notes.md`). Draft cleanup is best effort: blocked storage is
+swallowed. Skipped (unreadable) trips are not rows, so they get no Delete.
+
+The dialog is mounted only while open, so a closed row has no dialog element
+(and jsdom, which lacks `dialog.close`, never needs one in older tests).

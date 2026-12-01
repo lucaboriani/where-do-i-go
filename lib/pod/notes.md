@@ -1226,3 +1226,38 @@ without the container ACL, entry ACLs or diary row following. It refuses a creat
 (a create is a draft, published afterwards) and an update whose status differs from
 `storedStatus`, the status the Pod holds now. The studio hook sends such a change to
 `publishTrip`/`unpublishTrip` instead, which write every field.
+
+## Deleting
+
+`delete.ts` follows the spec's order (studio-header-and-delete design, Pod section): unlist the
+entry's row from `entries.ttl` (§7.4), revalidate, delete media nothing else uses, delete the
+entry, revalidate again. Hiding first means a run that stops part-way leaves something unlisted,
+never a listed thing that 404s. The first revalidate's failure is ignored; the last one reports.
+
+- **Media is shared** (content-addressed, §4). Before deleting a media container, `mediaInUse`
+  reads every trip cover and every entry photo, minus the documents being deleted. Any read
+  failing with other than 404 makes the scan incomplete, and then every candidate is kept and
+  the report says `mediaKept: true` — fail closed.
+- **An unused container is emptied by listing**, not by the photo's two URLs: it may hold
+  derivatives of another encoder (`web.jpg` beside `web.webp`). Each child is HEAD + If-Match
+  DELETE; the container itself goes unconditionally, and CSS refuses a non-empty one with 409.
+- **An unreadable entry is still deleted**, via HEAD + If-Match, but its media is kept: with no
+  parsed photos there is no way to know which containers were its own. Network and non-404 HTTP
+  failures stop instead — the entry may be fine and the Pod unreachable.
+- **404 is done** everywhere, so a second run after success or a partial failure converges.
+- **The scan is not atomic.** A save in another tab after the scan can reference a container this
+  run then deletes; the Pod has no lock, so that photo is lost.
+- **`deleteTrip`** follows §10 *Deleting*: one scan for every entry photo and the cover, skipping
+  the trip and all its entries, then each entry's unused media before that entry. A trip already
+  gone (404) is a resume, not a stop: the rest still runs, each step 404-tolerant.
+- `mediaContainerOf` restates `lib/media/upload.ts`'s trailing-slash root rule rather than
+  importing it: that import would pull `access.ts` and the media targets into this module's graph.
+
+**Known gaps.**
+
+- A re-run after the final revalidate failed no longer knows the entry tags, so deleted entry
+  pages can be served from cache until expiry. They are unreachable anyway: the entry route
+  checks the trip index first.
+- A malformed `trip.ttl` cannot be deleted from the studio; the run stops at `trip`.
+- A stray non-`.ttl` file in `entries/` makes the `entries/` container DELETE answer 409 on every
+  run.

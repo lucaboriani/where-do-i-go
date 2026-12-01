@@ -156,8 +156,9 @@ npm run format:check      # prettier, production code only
 integration tests skip themselves when nothing answers on `localhost:3001` — correctly, as
 skips rather than vacuous passes. But `npm test` then reports green having never run
 `test/integration/pod-read.integration.test.ts`,
-`test/integration/pod-access.integration.test.ts`, or
-`test/integration/pod-authoring.integration.test.ts` at all, and the list
+`test/integration/pod-access.integration.test.ts`,
+`test/integration/pod-authoring.integration.test.ts`, or
+`test/integration/pod-delete.integration.test.ts` at all, and the list
 above put the Pod requirement only against `build`, six lines too late. With a Pod up they pass
 in a few seconds. They are real tests, not rot — which is precisely why a run that quietly omits
 them is the "half a check" this section warns about.
@@ -165,14 +166,15 @@ them is the "half a check" this section warns about.
 **The file names are the durable form of that, and a count is not.** This paragraph said "23
 of them" from 2026-09-04 until 2026-09-06, when two of the files ran 29 — the number moves
 every time any file gains a case, and it was never the point. `pod-authoring.integration.test.ts`
-joined the set on 2026-09-16 (the studio authoring/publishing ACL proof). If a fourth integration
-file appears, name it here; do not reintroduce a total.
+joined the set on 2026-09-16 (the studio authoring/publishing ACL proof), and
+`pod-delete.integration.test.ts` on 2026-12-01 (deleting leaves nothing, `.acl` included, behind).
+If another integration file appears, name it here; do not reintroduce a total.
 
 **An eleventh command, path-scoped rather than unconditional.** If the diff touches any of
 
 ```
 lib/studio/**   app/(studio)/**   components/studio/**   app/(public)/client-id.jsonld/**
-lib/media/**   lib/pod/write.ts   hooks/studio/**
+lib/media/**   lib/pod/write.ts   lib/pod/delete.ts   hooks/studio/**
 components/public/**   lib/map/**   hooks/map/**   hooks/trip/**
 app/(public)/page.tsx   scripts/seed-dev-pod.ts
 ```
@@ -254,6 +256,7 @@ example.org placeholder blocker that used to prevent writes to a live Pod is cle
 - Language-tag all human-readable literals.
 - Every write carries a precondition: `If-None-Match: *` to create, `If-Match: <etag>` to
   update. A blind PUT is a bug.
+- Deletes follow docs/data-model.md §10 "Deleting": `If-Match` on every document; only containers are deleted unconditionally (a non-empty one refuses with 409).
 - Access control only through `lib/pod/access.ts`. Enforced by `no-restricted-imports`.
 
 **Public / studio boundary**

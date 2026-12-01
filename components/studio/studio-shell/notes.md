@@ -103,7 +103,8 @@ re-open the StrictMode hole above.
 
 ## the signed-in-as line is load-bearing
 
-The owner UI is the sign-out control and the editor. The `Signed in as …` line
+The owner UI is the editor; sign-out and the `Signed in as …` line live in the
+pinned `StudioHeader`, which shows the line for the owner only. The line
 is load-bearing beyond courtesy — `e2e/solid-login.spec.ts` asserts on it as the
 thing that distinguishes this branch from `not-owner` after a real login round
 trip, and its argument is that the absence of the not-owner wording alone would

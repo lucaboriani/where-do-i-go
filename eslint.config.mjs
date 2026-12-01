@@ -254,9 +254,10 @@ const eslintConfig = defineConfig([
                 "**/lib/pod/access", "**/lib/pod/access.*",
                 "**/lib/pod/save-entry", "**/lib/pod/save-entry.*",
                 "**/lib/pod/entry-model", "**/lib/pod/entry-model.*",
+                "**/lib/pod/delete", "**/lib/pod/delete.*",
               ],
               message:
-                "lib/pod/write.ts, lib/pod/access.ts, lib/pod/save-entry.ts and lib/pod/entry-model.ts are studio-only. Public routes read through lib/pod/read.ts.",
+                "lib/pod/write.ts, lib/pod/access.ts, lib/pod/save-entry.ts, lib/pod/entry-model.ts and lib/pod/delete.ts are studio-only. Public routes read through lib/pod/read.ts.",
             },
             {
               // The directory, not one filename: naming `session` alone would

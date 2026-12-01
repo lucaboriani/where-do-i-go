@@ -9,7 +9,11 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { readTripWithEtag, tripUrl } from "@/lib/pod/read";
+import { deleteTrip } from "@/lib/pod/delete";
 import { describe as describePodError } from "@/lib/pod/result";
+import { revalidatePublicSite } from "@/lib/studio/revalidate";
+import ConfirmDialog from "@/components/studio/confirm-dialog";
+import { MEDIA_KEPT, useRowDelete } from "@/hooks/studio/use-row-delete";
 import { usePublish } from "@/hooks/studio/use-publish";
 import { useStudioTrips } from "@/hooks/studio/use-studio-trips";
 import type { StudioTripRow } from "@/hooks/studio/use-studio-trips";
@@ -30,6 +34,8 @@ type FullTrip = { trip: Trip; etag: string | null };
 export default function TripsList({ session, podRoot }: TripsListProps) {
   const listing = useStudioTrips({ session, podRoot });
   const [full, setFull] = useState<Map<string, FullTrip> | null>(null);
+  const [deleted, setDeleted] = useState<ReadonlySet<string>>(new Set());
+  const [kept, setKept] = useState(false);
 
   // Phase 2: each trip's full document + current ETag, which publishing
   // needs and the summary list does not carry.
@@ -84,16 +90,23 @@ export default function TripsList({ session, podRoot }: TripsListProps) {
         <Link href="/studio/trips/new">{"New trip"}</Link>
       </p>
       <Skipped skipped={listing.skipped} />
+      {kept && <p className="mb-4 text-muted-foreground">{MEDIA_KEPT}</p>}
       <ul>
-        {listing.trips.map((row) => (
-          <TripRow
-            key={row.slug}
-            row={row}
-            full={full.get(row.slug)}
-            session={session}
-            podRoot={podRoot}
-          />
-        ))}
+        {listing.trips
+          .filter((row) => !deleted.has(row.slug))
+          .map((row) => (
+            <TripRow
+              key={row.slug}
+              row={row}
+              full={full.get(row.slug)}
+              session={session}
+              podRoot={podRoot}
+              onDeleted={(mediaKept) => {
+                setDeleted((prev) => new Set(prev).add(row.slug));
+                if (mediaKept) setKept(true);
+              }}
+            />
+          ))}
       </ul>
     </section>
   );
@@ -104,36 +117,92 @@ function TripRow({
   full,
   session,
   podRoot,
+  onDeleted,
 }: {
   row: StudioTripRow;
   full: FullTrip | undefined;
   session: StudioSessionLike;
   podRoot: string;
+  onDeleted: (mediaKept: boolean) => void;
 }) {
   return (
     <li className="border-b border-hairline py-3">
-      <p>
+      <h3 className="text-xl">
         <Link href={`/studio/trips/${row.slug}`}>{row.name}</Link>
-        {" — "}
+      </h3>
+      <p className="text-muted-foreground">
         <span>{row.status === "published" ? "Published" : "Draft"}</span>
         {" — "}
         <span>{`${row.entryCount} ${row.entryCount === 1 ? "entry" : "entries"}`}</span>
       </p>
-      {full !== undefined &&
-        (full.etag === null ? (
-          // Never a manufactured "" precondition — see
-          // ./notes.md#a-null-etag-blocks-publishing-and-is-never-coerced.
-          <p className="mt-1 text-muted-foreground">
-            {"This trip's version could not be confirmed. Reload to publish."}
-          </p>
-        ) : (
-          <PublishAction
-            session={session}
-            podRoot={podRoot}
-            full={{ trip: full.trip, etag: full.etag }}
-          />
-        ))}
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        {full !== undefined &&
+          (full.etag === null ? (
+            // Never a manufactured "" precondition — see
+            // ./notes.md#a-null-etag-blocks-publishing-and-is-never-coerced.
+            <p className="text-muted-foreground">
+              {"This trip's version could not be confirmed. Reload to publish."}
+            </p>
+          ) : (
+            <PublishAction
+              session={session}
+              podRoot={podRoot}
+              full={{ trip: full.trip, etag: full.etag }}
+            />
+          ))}
+        <DeleteAction row={row} session={session} podRoot={podRoot} onDeleted={onDeleted} />
+      </div>
     </li>
+  );
+}
+
+/** Delete behind a confirm dialog. The dialog sits outside the row's `<p>`;
+ *  the row stays on failure so the owner can run it again. */
+function DeleteAction({
+  row,
+  session,
+  podRoot,
+  onDeleted,
+}: {
+  row: StudioTripRow;
+  session: StudioSessionLike;
+  podRoot: string;
+  onDeleted: (mediaKept: boolean) => void;
+}) {
+  const n = row.entryCount;
+  const { open, setOpen, pending, error, confirm } = useRowDelete(
+    () =>
+      deleteTrip({
+        fetch: session.fetch,
+        podRoot,
+        tripSlug: row.slug,
+        revalidate: revalidatePublicSite,
+      }),
+    session.info.webId,
+    onDeleted,
+  );
+
+  return (
+    <>
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() => setOpen(true)}
+        className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
+      >
+        {"Delete"}
+      </button>
+      {error !== null && <span role="alert">{error}</span>}
+      {open && (
+        <ConfirmDialog
+          open
+          message={`Delete "${row.name}", its ${n} ${n === 1 ? "entry" : "entries"} and their photos?`}
+          confirmLabel="Delete"
+          onConfirm={() => void confirm()}
+          onCancel={() => setOpen(false)}
+        />
+      )}
+    </>
   );
 }
 
@@ -156,7 +225,7 @@ function PublishAction({
   });
 
   return (
-    <p className="mt-1">
+    <>
       <button
         type="button"
         disabled={pending}
@@ -165,8 +234,8 @@ function PublishAction({
       >
         {isPublished ? "Take offline" : "Publish"}
       </button>
-      {error !== null && <span role="alert">{` ${error}`}</span>}
-    </p>
+      {error !== null && <span role="alert">{error}</span>}
+    </>
   );
 }
 

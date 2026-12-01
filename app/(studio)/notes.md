@@ -2,7 +2,7 @@
 
 ## Touch tap targets
 
-`studio.css` gives every control inside a studio `main` a 44px minimum height on
+`studio.css` gives every control inside a studio `main` or pinned `header` a 44px minimum height on
 `(pointer: coarse)` screens, and turns links into `inline-flex` so a bare text
 link in a list reaches that height without a bigger font. It is one
 studio-scoped stylesheet rather than per-element classes because the studio's
@@ -23,3 +23,8 @@ The query is `pointer: coarse`, not `any-pointer: coarse`, on purpose: a touch
 laptop whose primary pointer is a trackpad keeps the dense desktop studio the
 design brief asks for. Only a device whose primary input is touch gets the
 bigger targets.
+
+## Link underline
+
+Every studio link underlines on hover and keyboard focus (`@layer base`, so a
+utility such as `no-underline` still wins). Proof: `e2e/studio-delete.spec.ts`.

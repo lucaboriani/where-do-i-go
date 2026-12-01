@@ -6,7 +6,7 @@ Every other layer depends on this document. Treat predicate names as frozen once
 ships: changing them later means migrating live Pods that you may not control, because other
 people will have deployed this app against their own data.
 
-Revision 6. See §14 for what changed and why.
+Revision 7. See §14 for what changed and why.
 
 ---
 
@@ -936,6 +936,32 @@ Build this in phase 1, not when you first need it. It is also how you migrate th
 when `dy:schemaVersion` increments, and how a new deployer imports data written by an older
 version of the app.
 
+### Deleting
+
+The mirror of creating: **hide first, then remove.** A run that stops part-way leaves something
+unlisted, never a listed resource that 404s.
+
+- **An entry:** remove its row from `entries.ttl` (`If-Match`), revalidate, delete the media
+  nothing else uses, delete the entry, revalidate.
+- **A trip:** remove its `dy:trip` row from `diary.ttl` whatever its status (`If-Match`), delete
+  `entries.ttl`, revalidate; then per entry its unused media and the entry; then `entries/`,
+  `track.geojson`, the cover's media if unused, `trip.ttl`, the trip container; revalidate.
+
+Rules:
+
+- **404 is done.** The goal is absence, so a second run after success or a partial failure
+  converges.
+- **`If-Match` on every document delete** — the read's ETag, or a `HEAD` for the current one.
+  Containers alone go unconditionally; they have no stable ETag, and the server refuses a
+  non-empty one.
+- **Media is shared** (content-addressed, §4). A media container is deleted only if no trip cover
+  and no entry photo outside the documents being deleted references it. If any read in that scan
+  fails with other than 404, every candidate is kept — fail closed.
+- **The media path guard:** only a URL of the exact shape `<root>travel/media/<hash>/<file>`
+  names a deletable container. Anything else — another host, a query, a fragment, a deeper path
+  — is never a candidate.
+- An unreadable entry is still deleted, but its media is kept: its photos cannot be known.
+
 ---
 
 ## 11. Agent guardrails
@@ -1070,6 +1096,11 @@ provider — it needs a deployed origin — so the login flow phase 2 ships is n
 end to end.
 
 ## 14. Change log
+
+**Revision 7** adds the delete protocol (§10 *Deleting*) and changes nothing else.
+
+- Hide first, 404 is done, `If-Match` on every document and never on a container, the media path
+  guard and the reference scan. **No predicate, class, datatype or container changed.**
 
 **Revision 6** adds one predicate for media, and closes the originals question.
 

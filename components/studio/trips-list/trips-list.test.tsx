@@ -10,12 +10,13 @@
 import { readFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { StrictMode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { NS } from "@/lib/vocab";
 import { server } from "@/test/msw";
 import { computeIndexFromRows, serialiseIndex } from "@/lib/pod/index-model";
+import { describe as describePodError } from "@/lib/pod/result";
 import { diaryUrl, tripUrl, tripIndexUrl } from "@/lib/pod/read";
 import type { JSX } from "react";
 import type { StudioSessionLike } from "@/lib/studio/session";
@@ -282,6 +283,15 @@ describe("TripsList", () => {
     expect(links).toContain(`/studio/trips/${PATAGONIA_SLUG}`);
   });
 
+  it("shows each trip's name as an h3 holding the link to the trip", async () => {
+    await twoTripPod();
+    const TripsList = await loadTripsList();
+    render(<TripsList session={fakeSession()} podRoot={POD} />);
+
+    const heading = await screen.findByRole("heading", { level: 3, name: JAPAN_NAME });
+    expect(within(heading).getByRole("link")).toHaveAttribute("href", `/studio/trips/${JAPAN_SLUG}`);
+  });
+
   it("renders a message, and does not throw, when the trips container cannot be listed", async () => {
     fakePod({ open: { [TRIPS_URL]: 403 } });
     const TripsList = await loadTripsList();
@@ -376,5 +386,163 @@ describe("TripsList", () => {
     await waitFor(() => expect(screen.getByText(new RegExp(JAPAN_NAME))).toBeInTheDocument());
     expect(screen.getByText(/\b2\b/)).toBeInTheDocument();
     expect(screen.queryByText(/\b0\b/)).not.toBeInTheDocument();
+  });
+});
+
+/* ═══════════════════════════════════════════ row Delete ══ */
+
+const del = vi.hoisted(() => ({ deleteTrip: vi.fn(), clearDraft: vi.fn() }));
+vi.mock("@/lib/pod/delete", () => ({ deleteTrip: del.deleteTrip }));
+vi.mock("@/lib/studio/drafts", async (orig) => ({
+  ...(await orig<typeof import("@/lib/studio/drafts")>()),
+  clearDraft: del.clearDraft,
+}));
+
+const DELETE_PROMPT_2 = `Delete "${JAPAN_NAME}", its 2 entries and their photos?`;
+const DELETE_OK = { failed: null, deletedEntries: [] as string[], mediaKept: false };
+
+function stubDialog() {
+  const proto = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+  proto.showModal = function (this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  proto.close = function (this: HTMLDialogElement) {
+    this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
+  };
+}
+
+async function renderJapan() {
+  await twoTripPod();
+  const TripsList = await loadTripsList();
+  render(<TripsList session={fakeSession()} podRoot={POD} />);
+  const link = await screen.findByRole("link", { name: JAPAN_NAME });
+  return link.closest("li") as HTMLElement;
+}
+
+const rowDelete = (row: HTMLElement) => within(row).getByRole("button", { name: "Delete" });
+const dialogButton = (name: string) =>
+  within(screen.getByRole("dialog")).getByRole("button", { name });
+
+describe("TripsList — Delete", () => {
+  beforeEach(() => {
+    stubDialog();
+    del.deleteTrip.mockReset();
+    del.clearDraft.mockReset();
+  });
+
+  it("asks with the exact prompt, counting entries (plural)", async () => {
+    const row = await renderJapan();
+    fireEvent.click(rowDelete(row));
+    expect(within(screen.getByRole("dialog")).getByText(DELETE_PROMPT_2)).toBeInTheDocument();
+  });
+
+  it("uses the singular for exactly one entry", async () => {
+    fakePod({
+      open: {
+        [diaryUrl(POD)]: DIARY_PUBLISHED_ONLY,
+        [tripUrl(POD, JAPAN_SLUG)]: JAPAN_TTL,
+        [tripIndexUrl(POD, JAPAN_SLUG)]: await entriesTtl(
+          tripIndexUrl(POD, JAPAN_SLUG),
+          `${tripUrl(POD, JAPAN_SLUG)}#it`,
+          1,
+        ),
+        [JAPAN_ENTRIES]: containerTurtle(["e0.ttl"]),
+        [TRIPS_URL]: containerTurtle([`${JAPAN_SLUG}/`]),
+      },
+    });
+    const TripsList = await loadTripsList();
+    render(<TripsList session={fakeSession()} podRoot={POD} />);
+    const row = (await screen.findByRole("link", { name: JAPAN_NAME })).closest("li") as HTMLElement;
+    fireEvent.click(rowDelete(row));
+    expect(
+      within(screen.getByRole("dialog")).getByText(
+        `Delete "${JAPAN_NAME}", its 1 entry and their photos?`,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("Cancel deletes nothing and keeps the row", async () => {
+    const row = await renderJapan();
+    fireEvent.click(rowDelete(row));
+    fireEvent.click(dialogButton("Cancel"));
+    expect(del.deleteTrip).not.toHaveBeenCalled();
+    expect(screen.getByRole("link", { name: JAPAN_NAME })).toBeInTheDocument();
+  });
+
+  it("Confirm calls deleteTrip once with podRoot and tripSlug, then hides the row", async () => {
+    del.deleteTrip.mockResolvedValue(DELETE_OK);
+    const row = await renderJapan();
+    fireEvent.click(rowDelete(row));
+    fireEvent.click(dialogButton("Delete"));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: JAPAN_NAME })).not.toBeInTheDocument(),
+    );
+    expect(del.deleteTrip).toHaveBeenCalledTimes(1);
+    expect(del.deleteTrip).toHaveBeenCalledWith(
+      expect.objectContaining({ podRoot: POD, tripSlug: JAPAN_SLUG }),
+    );
+    // The other trip is untouched.
+    expect(screen.getByRole("link", { name: PATAGONIA_NAME })).toBeInTheDocument();
+  });
+
+  it("disables the row's Delete while pending, so it cannot run twice", async () => {
+    let finish: (v: unknown) => void = () => {};
+    del.deleteTrip.mockReturnValue(new Promise((r) => (finish = r)));
+    const row = await renderJapan();
+    const button = rowDelete(row);
+    fireEvent.click(button);
+    fireEvent.click(dialogButton("Delete"));
+
+    await waitFor(() => expect(button).toBeDisabled());
+    fireEvent.click(button);
+    expect(del.deleteTrip).toHaveBeenCalledTimes(1);
+    finish(DELETE_OK);
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: JAPAN_NAME })).not.toBeInTheDocument(),
+    );
+    expect(del.deleteTrip).toHaveBeenCalledTimes(1);
+  });
+
+  it("on failure shows the step and the reason in an alert, and keeps the row", async () => {
+    const error = { kind: "http" as const, url: `${JAPAN_ENTRIES}e0.ttl`, status: 500 };
+    del.deleteTrip.mockResolvedValue({ failed: { step: "entries", url: error.url, error } });
+    const row = await renderJapan();
+    fireEvent.click(rowDelete(row));
+    fireEvent.click(dialogButton("Delete"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      `Delete stopped at entries: ${describePodError(error)}. Run it again to finish.`,
+    );
+    expect(screen.getByRole("link", { name: JAPAN_NAME })).toBeInTheDocument();
+    expect(del.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it("clears the local draft of each deleted entry, keyed by the signed-in WebID", async () => {
+    const urls = [`${JAPAN_ENTRIES}e0.ttl`, `${JAPAN_ENTRIES}e1.ttl`];
+    del.deleteTrip.mockResolvedValue({ failed: null, deletedEntries: urls, mediaKept: false });
+    const row = await renderJapan();
+    fireEvent.click(rowDelete(row));
+    fireEvent.click(dialogButton("Delete"));
+
+    await waitFor(() => expect(del.clearDraft).toHaveBeenCalledTimes(2));
+    for (const scope of urls) {
+      expect(del.clearDraft).toHaveBeenCalledWith(expect.anything(), { webId: OWNER, scope });
+    }
+  });
+
+  it("says when photos were kept because the Pod could not be fully read", async () => {
+    del.deleteTrip.mockResolvedValue({ ...DELETE_OK, mediaKept: true });
+    const row = await renderJapan();
+    fireEvent.click(rowDelete(row));
+    fireEvent.click(dialogButton("Delete"));
+
+    expect(
+      await screen.findByText(
+        "Deleted. Some photos were kept because part of your Pod could not be read.",
+      ),
+    ).toBeInTheDocument();
   });
 });

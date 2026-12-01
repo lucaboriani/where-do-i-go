@@ -9,9 +9,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { entryUrl, readEntryWithEtag, tripIndexUrl, tripUrl } from "@/lib/pod/read";
+import { deleteEntry } from "@/lib/pod/delete";
 import { describe as describePodError } from "@/lib/pod/result";
+import ConfirmDialog from "@/components/studio/confirm-dialog";
 import { saveEntry } from "@/lib/pod/save-entry";
 import { revalidatePublicSite } from "@/lib/studio/revalidate";
+import { MEDIA_KEPT, useRowDelete } from "@/hooks/studio/use-row-delete";
 import { usePublish } from "@/hooks/studio/use-publish";
 import { useStudioEntries } from "@/hooks/studio/use-studio-entries";
 import type { StudioEntry } from "@/hooks/studio/use-studio-entries";
@@ -34,6 +37,8 @@ type FullEntry = { entry: Entry; etag: string | null };
 export default function EntriesList({ session, podRoot, tripSlug, tripStatus }: EntriesListProps) {
   const listing = useStudioEntries({ session, podRoot, tripSlug });
   const [full, setFull] = useState<Map<string, FullEntry> | null>(null);
+  const [deleted, setDeleted] = useState<ReadonlySet<string>>(new Set());
+  const [kept, setKept] = useState(false);
 
   // Phase 2: each entry's full document + ETag, which publishing needs and
   // the summary list does not carry. ./notes.md#the-two-phase-load-mirrors-trips-list
@@ -82,18 +87,25 @@ export default function EntriesList({ session, podRoot, tripSlug, tripStatus }: 
         <Link href={`/studio/trips/${tripSlug}/new-entry`}>{"New entry"}</Link>
       </p>
       {listing.entries.length === 0 && <p className="text-muted-foreground">{"No entries yet."}</p>}
+      {kept && <p className="mb-4 text-muted-foreground">{MEDIA_KEPT}</p>}
       <ul>
-        {listing.entries.map((row) => (
-          <EntryRow
-            key={row.slug}
-            row={row}
-            full={full.get(row.slug)}
-            session={session}
-            podRoot={podRoot}
-            tripSlug={tripSlug}
-            tripStatus={tripStatus}
-          />
-        ))}
+        {listing.entries
+          .filter((row) => !deleted.has(row.slug))
+          .map((row) => (
+            <EntryRow
+              key={row.slug}
+              row={row}
+              full={full.get(row.slug)}
+              session={session}
+              podRoot={podRoot}
+              tripSlug={tripSlug}
+              tripStatus={tripStatus}
+              onDeleted={(mediaKept) => {
+                setDeleted((prev) => new Set(prev).add(row.slug));
+                if (mediaKept) setKept(true);
+              }}
+            />
+          ))}
       </ul>
     </section>
   );
@@ -106,6 +118,7 @@ function EntryRow({
   podRoot,
   tripSlug,
   tripStatus,
+  onDeleted,
 }: {
   row: StudioEntry;
   full: FullEntry | undefined;
@@ -113,31 +126,94 @@ function EntryRow({
   podRoot: string;
   tripSlug: string;
   tripStatus: Status | undefined;
+  onDeleted: (mediaKept: boolean) => void;
 }) {
   return (
     <li className="border-b border-hairline py-3">
-      <p>
+      <h4 className="text-lg">
         <Link href={`/studio/trips/${tripSlug}/${row.slug}`}>{row.title}</Link>
-        {" — "}
-        {/* Matches trips-list.tsx's own word for the same Status value.
-            ./notes.md#the-status-word-is-published-or-draft-matching-trips-list */}
+      </h4>
+      {/* Matches trips-list.tsx's own word for the same Status value.
+          ./notes.md#the-status-word-is-published-or-draft-matching-trips-list */}
+      <p className="text-muted-foreground">
         <span>{row.status === "published" ? "Published" : "Draft"}</span>
       </p>
-      {full !== undefined &&
-        (full.etag === null ? (
-          <p className="mt-1 text-muted-foreground">
-            {"This entry's version could not be confirmed. Reload to publish."}
-          </p>
-        ) : (
-          <PublishEntryAction
-            session={session}
-            podRoot={podRoot}
-            tripSlug={tripSlug}
-            tripStatus={tripStatus}
-            full={{ entry: full.entry, etag: full.etag }}
-          />
-        ))}
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        {full !== undefined &&
+          (full.etag === null ? (
+            <p className="text-muted-foreground">
+              {"This entry's version could not be confirmed. Reload to publish."}
+            </p>
+          ) : (
+            <PublishEntryAction
+              session={session}
+              podRoot={podRoot}
+              tripSlug={tripSlug}
+              tripStatus={tripStatus}
+              full={{ entry: full.entry, etag: full.etag }}
+            />
+          ))}
+        <DeleteAction
+          row={row}
+          session={session}
+          podRoot={podRoot}
+          tripSlug={tripSlug}
+          onDeleted={onDeleted}
+        />
+      </div>
     </li>
+  );
+}
+
+/** Delete behind a confirm dialog, outside the row's `<p>`. The row stays on
+ *  failure so the owner can run it again. */
+function DeleteAction({
+  row,
+  session,
+  podRoot,
+  tripSlug,
+  onDeleted,
+}: {
+  row: StudioEntry;
+  session: StudioSessionLike;
+  podRoot: string;
+  tripSlug: string;
+  onDeleted: (mediaKept: boolean) => void;
+}) {
+  const { open, setOpen, pending, error, confirm } = useRowDelete(
+    () =>
+      deleteEntry({
+        fetch: session.fetch,
+        podRoot,
+        tripSlug,
+        entrySlug: row.slug,
+        revalidate: revalidatePublicSite,
+      }),
+    session.info.webId,
+    onDeleted,
+  );
+
+  return (
+    <>
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() => setOpen(true)}
+        className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
+      >
+        {"Delete"}
+      </button>
+      {error !== null && <span role="alert">{error}</span>}
+      {open && (
+        <ConfirmDialog
+          open
+          message={`Delete "${row.title}" and its photos?`}
+          confirmLabel="Delete"
+          onConfirm={() => void confirm()}
+          onCancel={() => setOpen(false)}
+        />
+      )}
+    </>
   );
 }
 
@@ -183,7 +259,7 @@ function PublishEntryAction({
   const disabled = pending || (!isPublished && !canPublish);
 
   return (
-    <p className="mt-1">
+    <>
       <button
         type="button"
         disabled={disabled}
@@ -192,10 +268,8 @@ function PublishEntryAction({
       >
         {isPublished ? "Take offline" : "Publish"}
       </button>
-      {!isPublished && reason !== null && (
-        <span className="ml-2 text-muted-foreground">{reason}</span>
-      )}
-      {error !== null && <span role="alert">{` ${error}`}</span>}
-    </p>
+      {!isPublished && reason !== null && <span className="text-muted-foreground">{reason}</span>}
+      {error !== null && <span role="alert">{error}</span>}
+    </>
   );
 }
