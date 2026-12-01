@@ -1226,3 +1226,24 @@ without the container ACL, entry ACLs or diary row following. It refuses a creat
 (a create is a draft, published afterwards) and an update whose status differs from
 `storedStatus`, the status the Pod holds now. The studio hook sends such a change to
 `publishTrip`/`unpublishTrip` instead, which write every field.
+
+## Deleting
+
+`delete.ts` follows the spec's order (studio-header-and-delete design, Pod section): unlist the
+entry's row from `entries.ttl` (§7.4), revalidate, delete media nothing else uses, delete the
+entry, revalidate again. Hiding first means a run that stops part-way leaves something unlisted,
+never a listed thing that 404s. The first revalidate's failure is ignored; the last one reports.
+
+- **Media is shared** (content-addressed, §4). Before deleting a media container, `mediaInUse`
+  reads every trip cover and every entry photo, minus the documents being deleted. Any read
+  failing with other than 404 makes the scan incomplete, and then every candidate is kept and
+  the report says `mediaKept: true` — fail closed.
+- **An unused container is emptied by listing**, not by the photo's two URLs: it may hold
+  derivatives of another encoder (`web.jpg` beside `web.webp`). Each child is HEAD + If-Match
+  DELETE; the container itself goes unconditionally, and CSS refuses a non-empty one with 409.
+- **An unreadable entry is still deleted**, via HEAD + If-Match, but its media is kept: with no
+  parsed photos there is no way to know which containers were its own. Network and non-404 HTTP
+  failures stop instead — the entry may be fine and the Pod unreachable.
+- **404 is done** everywhere, so a second run after success or a partial failure converges.
+- `mediaContainerOf` restates `lib/media/upload.ts`'s trailing-slash root rule rather than
+  importing it: that import would pull `access.ts` and the media targets into this module's graph.
