@@ -141,7 +141,44 @@ test.describe("the header at 360px on a touch screen", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     const signOut = page.getByRole("button", { name: "Sign out" });
     expect((await signOut.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    // Height alone passes vacuously: the label wraps to two lines here (66px).
+    // Height alone passes vacuously: a wrapped label is taller, so also cap it.
+    expect((await signOut.boundingBox())!.height).toBeLessThanOrEqual(44);
     expect(await signOut.evaluate((el) => getComputedStyle(el).minHeight)).toBe("44px");
+  });
+});
+
+/** Publish/Take offline and Delete share one line on trip and entry rows. */
+async function expectActionsOnOneLine(page: Page) {
+  await signInAsOwner(page);
+  const trip = rowFor(page, "Japan, spring");
+  const tripButtons = trip.getByRole("button");
+  await expect(trip.getByRole("button", { name: /^(Publish|Take offline)$/ })).toBeVisible();
+  const tripYs = await tripButtons.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().y));
+  expect(tripYs).toHaveLength(2);
+  expect(tripYs[0]).toBe(tripYs[1]);
+
+  await trip.getByRole("link", { name: "Japan, spring", exact: true }).click();
+  const entry = page.locator("li").filter({ has: page.getByRole("button", { name: "Delete", exact: true }) });
+  await expect(entry.first().getByRole("button", { name: /^(Publish|Take offline)$/ })).toBeVisible();
+  const entryYs = await entry
+    .first()
+    .getByRole("button")
+    .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().y));
+  expect(entryYs).toHaveLength(2);
+  expect(entryYs[0]).toBe(entryYs[1]);
+}
+
+test.describe("row actions share a line", () => {
+  test.describe.configure({ timeout: 120_000 });
+
+  test("at desktop width", async ({ page }) => {
+    await expectActionsOnOneLine(page);
+  });
+
+  test.describe("at 360px", () => {
+    test.use({ viewport: { width: 360, height: 740 } });
+    test("on a phone", async ({ page }) => {
+      await expectActionsOnOneLine(page);
+    });
   });
 });

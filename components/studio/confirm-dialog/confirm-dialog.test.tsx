@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * `ConfirmDialog` — RED. jsdom 30 has no `showModal`/`close` on
+ * `ConfirmDialog`. jsdom 30 has no `showModal`/`close` on
  * HTMLDialogElement, so both are stubbed here; the stub `close` dispatches
  * `close` as a browser does. `queryByRole` would skip a closed <dialog>, so
  * the dialog is found by tag.
@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { JSX } from "react";
+import ConfirmDialog from "./confirm-dialog";
 
 interface Props {
   open: boolean;
@@ -44,24 +44,6 @@ afterEach(() => {
   close.mockClear();
 });
 
-const importModule = (specifier: string): Promise<unknown> =>
-  import(/* @vite-ignore */ specifier);
-
-async function loadDialog() {
-  const mod = (await importModule("@/components/studio/confirm-dialog").catch(
-    (cause: unknown) => {
-      throw new Error(
-        "components/studio/confirm-dialog/confirm-dialog.tsx does not exist yet — this is the red step of the TDD loop, not a broken test.",
-        { cause },
-      );
-    },
-  )) as { default?: unknown };
-  if (typeof mod.default !== "function") {
-    throw new Error("confirm-dialog exists but default-exports no component — still the red step.");
-  }
-  return mod.default as (props: Props) => JSX.Element;
-}
-
 const MESSAGE = "Delete 2026-japan and its 2 entries?";
 
 function setup(open = true) {
@@ -79,7 +61,7 @@ const dialogOf = (container: HTMLElement) => {
 
 describe("ConfirmDialog", () => {
   it("on open calls showModal once, shows the message, and focuses Cancel", async () => {
-    const Dialog = await loadDialog();
+    const Dialog = ConfirmDialog;
     const { props } = setup();
     render(<Dialog {...props} />);
 
@@ -89,7 +71,7 @@ describe("ConfirmDialog", () => {
   });
 
   it("puts Cancel before the confirm button in the DOM", async () => {
-    const Dialog = await loadDialog();
+    const Dialog = ConfirmDialog;
     const { props } = setup();
     render(<Dialog {...props} />);
 
@@ -98,7 +80,7 @@ describe("ConfirmDialog", () => {
   });
 
   it("Cancel calls onCancel and not onConfirm", async () => {
-    const Dialog = await loadDialog();
+    const Dialog = ConfirmDialog;
     const { props, onConfirm, onCancel } = setup();
     render(<Dialog {...props} />);
 
@@ -108,7 +90,7 @@ describe("ConfirmDialog", () => {
   });
 
   it("the confirm button calls onConfirm and not onCancel", async () => {
-    const Dialog = await loadDialog();
+    const Dialog = ConfirmDialog;
     const { props, onConfirm, onCancel } = setup();
     render(<Dialog {...props} />);
 
@@ -118,7 +100,7 @@ describe("ConfirmDialog", () => {
   });
 
   it("a `cancel` event (Esc) calls onCancel", async () => {
-    const Dialog = await loadDialog();
+    const Dialog = ConfirmDialog;
     const { props, onCancel } = setup();
     const { container } = render(<Dialog {...props} />);
 
@@ -128,7 +110,7 @@ describe("ConfirmDialog", () => {
 
   // RF4: Chrome's close-watcher may fire `close` without `cancel`.
   it("a `close` event while open calls onCancel", async () => {
-    const Dialog = await loadDialog();
+    const Dialog = ConfirmDialog;
     const { props, onCancel } = setup();
     const { container } = render(<Dialog {...props} />);
 
@@ -137,7 +119,7 @@ describe("ConfirmDialog", () => {
   });
 
   it("`cancel` then `close` in one opening calls onCancel exactly once", async () => {
-    const Dialog = await loadDialog();
+    const Dialog = ConfirmDialog;
     const { props, onCancel } = setup();
     const { container } = render(<Dialog {...props} />);
     const dialog = dialogOf(container);
@@ -148,7 +130,7 @@ describe("ConfirmDialog", () => {
   });
 
   it("open going false calls close, and that close does not call onCancel", async () => {
-    const Dialog = await loadDialog();
+    const Dialog = ConfirmDialog;
     const { props, onCancel } = setup();
     const { rerender } = render(<Dialog {...props} />);
     expect(close).not.toHaveBeenCalled();
@@ -159,7 +141,7 @@ describe("ConfirmDialog", () => {
   });
 
   it("does not call showModal while open is false", async () => {
-    const Dialog = await loadDialog();
+    const Dialog = ConfirmDialog;
     const { props } = setup(false);
     render(<Dialog {...props} />);
 

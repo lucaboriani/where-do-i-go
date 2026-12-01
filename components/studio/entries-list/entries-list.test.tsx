@@ -324,7 +324,7 @@ describe("EntriesList", () => {
   });
 });
 
-/* ═══════════════════════════════════════════ row Delete (Task 6, RED) ══ */
+/* ═══════════════════════════════════════════ row Delete ══ */
 
 const del = vi.hoisted(() => ({ deleteEntry: vi.fn(), clearDraft: vi.fn() }));
 vi.mock("@/lib/pod/delete", () => ({ deleteEntry: del.deleteEntry }));

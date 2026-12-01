@@ -127,28 +127,31 @@ function TripRow({
 }) {
   return (
     <li className="border-b border-hairline py-3">
-      <p>
+      <h3 className="text-xl">
         <Link href={`/studio/trips/${row.slug}`}>{row.name}</Link>
-        {" — "}
+      </h3>
+      <p className="text-muted-foreground">
         <span>{row.status === "published" ? "Published" : "Draft"}</span>
         {" — "}
         <span>{`${row.entryCount} ${row.entryCount === 1 ? "entry" : "entries"}`}</span>
       </p>
-      {full !== undefined &&
-        (full.etag === null ? (
-          // Never a manufactured "" precondition — see
-          // ./notes.md#a-null-etag-blocks-publishing-and-is-never-coerced.
-          <p className="mt-1 text-muted-foreground">
-            {"This trip's version could not be confirmed. Reload to publish."}
-          </p>
-        ) : (
-          <PublishAction
-            session={session}
-            podRoot={podRoot}
-            full={{ trip: full.trip, etag: full.etag }}
-          />
-        ))}
-      <DeleteAction row={row} session={session} podRoot={podRoot} onDeleted={onDeleted} />
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        {full !== undefined &&
+          (full.etag === null ? (
+            // Never a manufactured "" precondition — see
+            // ./notes.md#a-null-etag-blocks-publishing-and-is-never-coerced.
+            <p className="text-muted-foreground">
+              {"This trip's version could not be confirmed. Reload to publish."}
+            </p>
+          ) : (
+            <PublishAction
+              session={session}
+              podRoot={podRoot}
+              full={{ trip: full.trip, etag: full.etag }}
+            />
+          ))}
+        <DeleteAction row={row} session={session} podRoot={podRoot} onDeleted={onDeleted} />
+      </div>
     </li>
   );
 }
@@ -181,17 +184,15 @@ function DeleteAction({
 
   return (
     <>
-      <p className="mt-1">
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() => setOpen(true)}
-          className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
-        >
-          {"Delete"}
-        </button>
-        {error !== null && <span role="alert">{` ${error}`}</span>}
-      </p>
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() => setOpen(true)}
+        className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
+      >
+        {"Delete"}
+      </button>
+      {error !== null && <span role="alert">{error}</span>}
       {open && (
         <ConfirmDialog
           open
@@ -224,7 +225,7 @@ function PublishAction({
   });
 
   return (
-    <p className="mt-1">
+    <>
       <button
         type="button"
         disabled={pending}
@@ -233,8 +234,8 @@ function PublishAction({
       >
         {isPublished ? "Take offline" : "Publish"}
       </button>
-      {error !== null && <span role="alert">{` ${error}`}</span>}
-    </p>
+      {error !== null && <span role="alert">{error}</span>}
+    </>
   );
 }
 

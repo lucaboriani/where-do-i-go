@@ -1252,3 +1252,12 @@ never a listed thing that 404s. The first revalidate's failure is ignored; the l
   gone (404) is a resume, not a stop: the rest still runs, each step 404-tolerant.
 - `mediaContainerOf` restates `lib/media/upload.ts`'s trailing-slash root rule rather than
   importing it: that import would pull `access.ts` and the media targets into this module's graph.
+
+**Known gaps.**
+
+- A re-run after the final revalidate failed no longer knows the entry tags, so deleted entry
+  pages can be served from cache until expiry. They are unreachable anyway: the entry route
+  checks the trip index first.
+- A malformed `trip.ttl` cannot be deleted from the studio; the run stops at `trip`.
+- A stray non-`.ttl` file in `entries/` makes the `entries/` container DELETE answer 409 on every
+  run.

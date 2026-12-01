@@ -29,7 +29,7 @@ export default function StudioHeader({
           <button
             type="button"
             onClick={onSignOut}
-            className="cursor-pointer border border-hairline bg-surface px-4 py-2 hover:bg-hairline"
+            className="shrink-0 cursor-pointer whitespace-nowrap border border-hairline bg-surface px-4 py-2 hover:bg-hairline"
           >
             {"Sign out"}
           </button>

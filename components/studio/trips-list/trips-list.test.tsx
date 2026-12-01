@@ -283,6 +283,15 @@ describe("TripsList", () => {
     expect(links).toContain(`/studio/trips/${PATAGONIA_SLUG}`);
   });
 
+  it("shows each trip's name as an h3 holding the link to the trip", async () => {
+    await twoTripPod();
+    const TripsList = await loadTripsList();
+    render(<TripsList session={fakeSession()} podRoot={POD} />);
+
+    const heading = await screen.findByRole("heading", { level: 3, name: JAPAN_NAME });
+    expect(within(heading).getByRole("link")).toHaveAttribute("href", `/studio/trips/${JAPAN_SLUG}`);
+  });
+
   it("renders a message, and does not throw, when the trips container cannot be listed", async () => {
     fakePod({ open: { [TRIPS_URL]: 403 } });
     const TripsList = await loadTripsList();
@@ -380,7 +389,7 @@ describe("TripsList", () => {
   });
 });
 
-/* ═══════════════════════════════════════════ row Delete (Task 6, RED) ══ */
+/* ═══════════════════════════════════════════ row Delete ══ */
 
 const del = vi.hoisted(() => ({ deleteTrip: vi.fn(), clearDraft: vi.fn() }));
 vi.mock("@/lib/pod/delete", () => ({ deleteTrip: del.deleteTrip }));

@@ -23,7 +23,16 @@ export function useRowDelete(
     setOpen(false);
     setPending(true);
     setError(null);
-    const report = await run();
+    let report: DeleteReport;
+    try {
+      report = await run();
+    } catch (cause) {
+      setPending(false);
+      setError(
+        `Delete failed: ${cause instanceof Error ? cause.message : String(cause)}. Run it again to finish.`,
+      );
+      return;
+    }
     if (report.failed) {
       setPending(false);
       setError(

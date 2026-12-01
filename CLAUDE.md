@@ -256,6 +256,7 @@ example.org placeholder blocker that used to prevent writes to a live Pod is cle
 - Language-tag all human-readable literals.
 - Every write carries a precondition: `If-None-Match: *` to create, `If-Match: <etag>` to
   update. A blind PUT is a bug.
+- Deletes follow docs/data-model.md §10 "Deleting": `If-Match` on every document; only containers are deleted unconditionally (a non-empty one refuses with 409).
 - Access control only through `lib/pod/access.ts`. Enforced by `no-restricted-imports`.
 
 **Public / studio boundary**

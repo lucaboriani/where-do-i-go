@@ -44,4 +44,14 @@ describe("useRowDelete", () => {
     expect(onDeleted).toHaveBeenCalledWith(true);
     expect(clear).not.toHaveBeenCalled();
   });
+
+  it("a rejecting run resets pending and shows an error", async () => {
+    const run = vi.fn().mockRejectedValue(new Error("boom"));
+    const onDeleted = vi.fn();
+    const { result } = renderHook(() => useRowDelete(run, "w", onDeleted));
+    await act(() => result.current.confirm());
+    expect(result.current.pending).toBe(false);
+    expect(result.current.error).toMatch(/boom/);
+    expect(onDeleted).not.toHaveBeenCalled();
+  });
 });

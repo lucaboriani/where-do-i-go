@@ -137,27 +137,29 @@ function EntryRow({
             ./notes.md#the-status-word-is-published-or-draft-matching-trips-list */}
         <span>{row.status === "published" ? "Published" : "Draft"}</span>
       </p>
-      {full !== undefined &&
-        (full.etag === null ? (
-          <p className="mt-1 text-muted-foreground">
-            {"This entry's version could not be confirmed. Reload to publish."}
-          </p>
-        ) : (
-          <PublishEntryAction
-            session={session}
-            podRoot={podRoot}
-            tripSlug={tripSlug}
-            tripStatus={tripStatus}
-            full={{ entry: full.entry, etag: full.etag }}
-          />
-        ))}
-      <DeleteAction
-        row={row}
-        session={session}
-        podRoot={podRoot}
-        tripSlug={tripSlug}
-        onDeleted={onDeleted}
-      />
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        {full !== undefined &&
+          (full.etag === null ? (
+            <p className="text-muted-foreground">
+              {"This entry's version could not be confirmed. Reload to publish."}
+            </p>
+          ) : (
+            <PublishEntryAction
+              session={session}
+              podRoot={podRoot}
+              tripSlug={tripSlug}
+              tripStatus={tripStatus}
+              full={{ entry: full.entry, etag: full.etag }}
+            />
+          ))}
+        <DeleteAction
+          row={row}
+          session={session}
+          podRoot={podRoot}
+          tripSlug={tripSlug}
+          onDeleted={onDeleted}
+        />
+      </div>
     </li>
   );
 }
@@ -192,17 +194,15 @@ function DeleteAction({
 
   return (
     <>
-      <p className="mt-1">
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() => setOpen(true)}
-          className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
-        >
-          {"Delete"}
-        </button>
-        {error !== null && <span role="alert">{` ${error}`}</span>}
-      </p>
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() => setOpen(true)}
+        className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
+      >
+        {"Delete"}
+      </button>
+      {error !== null && <span role="alert">{error}</span>}
       {open && (
         <ConfirmDialog
           open
@@ -258,7 +258,7 @@ function PublishEntryAction({
   const disabled = pending || (!isPublished && !canPublish);
 
   return (
-    <p className="mt-1">
+    <>
       <button
         type="button"
         disabled={disabled}
@@ -267,10 +267,8 @@ function PublishEntryAction({
       >
         {isPublished ? "Take offline" : "Publish"}
       </button>
-      {!isPublished && reason !== null && (
-        <span className="ml-2 text-muted-foreground">{reason}</span>
-      )}
-      {error !== null && <span role="alert">{` ${error}`}</span>}
-    </p>
+      {!isPublished && reason !== null && <span className="text-muted-foreground">{reason}</span>}
+      {error !== null && <span role="alert">{error}</span>}
+    </>
   );
 }
