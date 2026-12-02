@@ -1,5 +1,7 @@
 # Sectioned entry — design
 
+> **Amended 2026-12-02:** the per-section cap is now 10 (`SECTION_PHOTO_MAX`); every "two photos", "0–2" and `.max(2)` below reads as ten. See §2 and §8.
+
 An entry stops being *one `schema:articleBody` blob + a flat photo list* and becomes an
 **ordered list of sections**, each carrying its own text and up to two photos. This is a
 content-model change (the RDF contract, the schema, read/write, the studio editor), decided with

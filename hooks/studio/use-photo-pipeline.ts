@@ -38,7 +38,7 @@ export interface PhotoPipelineSeed {
    *  other. ./notes.md#the-touched-ref-moved-into-the-hook-that-reads-it */
   markTouched: () => void;
   /** Live view of every section's slots — how `attachAll` answers "how many
-   *  does this section already hold" for the 2-photo cap. A restored slot on
+   *  does this section already hold" for the per-section photo cap. A restored slot on
    *  an EDIT counts exactly like one picked this session, which rules out a
    *  counter this hook keeps itself. */
   sections: readonly SectionDraft[];
