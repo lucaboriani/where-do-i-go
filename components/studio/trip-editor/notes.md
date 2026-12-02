@@ -6,7 +6,7 @@ picker of its own — it *is* the thing an entry's own picker points at.
 
 ## the cover is one section of one slot
 
-`usePhotoPipeline` is built around a trip's own entry: N sections, each holding 0–2 photo slots,
+`usePhotoPipeline` is built around a trip's own entry: N sections, each holding 0–10 photo slots,
 addressed by a `sectionId` the caller mints. A cover is a single photo with nowhere else to live,
 so this editor gives it exactly one synthetic section (`COVER_SECTION = "cover"`, never a Pod IRI
 and never rendered) holding at most one slot, and reuses the pipeline unchanged rather than

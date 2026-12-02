@@ -1,7 +1,7 @@
 # sections-field — notes
 
 Stage 3a Task 2. Spec: `docs/superpowers/specs/2026-09-15-sectioned-entry-design.md`
-§7 (the editor gains section authoring — add / remove / reorder, 0–2 photos
+§7 (the editor gains section authoring — add / remove / reorder, 0–10 photos
 each, sort order derived from list position on save).
 
 ## Props only
@@ -48,7 +48,7 @@ carrying a ready photo slot:
 ## The cap refusal is DISABLE, not hide
 
 The plan (`docs/superpowers/plans/2026-09-16-sectioned-entry-stage-3a-studio-
-editor.md`, Task 3) leaves open whether the refusal at the 2-photo cap is a
+editor.md`, Task 3) leaves open whether the refusal at the photo cap (`SECTION_PHOTO_MAX`, 10) is a
 visible message or the picker simply going away. Chosen: DISABLE — the photo
 rows and the picker's own hint stay in place, nothing shifts under the owner's
 pointer, and "disabled" is already announced by every screen reader without

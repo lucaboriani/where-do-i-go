@@ -30,6 +30,8 @@ exists, which is why there is no migration).
 
 ## 2. The section shape (decided)
 
+> **Amended 2026-12-02:** the per-section cap is now 10 (`SECTION_PHOTO_MAX`, `lib/pod/schema.ts`), not 2.
+
 - **Flexible.** A section may be text-only, photo-only (1–2), or both. Constraint: **at least one**
   of text or ≥1 photo — an empty section is invalid. **At most two** photos.
 - **Photos are owned by their section**, as fragments under the entry resource, not an entry-level
@@ -148,6 +150,8 @@ The entry editor replaces the single `articleBody` textarea with a **section lis
 - The owner check, the write sequence, ACL handling — all unchanged.
 
 ## 8. The public entry page (the phase-7 look, per section)
+
+> **Amended 2026-12-02:** two or more photos share the `.pair` grid; an odd count's last photo spans it when landscape, and leaves the gap when portrait.
 
 `EntryContent` renders the masthead (display) + meta row as phase-7 already specifies, then the
 sections in order:

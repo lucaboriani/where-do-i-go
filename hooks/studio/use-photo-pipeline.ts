@@ -190,7 +190,7 @@ export function usePhotoPipeline({
     }
   }
 
-  /** Every file from one pick, into one section, capped at 2 per section — a
+  /** Every file from one pick, into one section, capped at `SECTION_PHOTO_CAP` per section — a
    *  FAILED slot frees its place back up. UI-level disabling is the first
    *  refusal; this is the pipeline's own, so a pick that reaches here at all
    *  still cannot exceed the cap. */

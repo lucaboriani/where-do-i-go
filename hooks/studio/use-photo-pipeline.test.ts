@@ -81,7 +81,7 @@ function formSpy() {
 }
 
 /** The section a pick lands in, as the hook must see it to enforce the
- *  2-photo cap — restored slots on an EDIT count exactly like ones this
+ *  per-section photo cap — restored slots on an EDIT count exactly like ones this
  *  session just added, so the cap reads the live section rather than a
  *  counter the hook keeps itself. ./notes.md#the-cap-seam-sections-on-photopipelineseed */
 function seed(over: Partial<PhotoPipelineSeed> = {}): PhotoPipelineSeed {
@@ -276,7 +276,7 @@ describe("usePhotoPipeline — what it refuses", () => {
   });
 });
 
-describe("usePhotoPipeline — the per-section 2-photo cap", () => {
+describe("usePhotoPipeline — the per-section 10-photo cap", () => {
   /** A section as the hook must see it to answer "how many does it already
    *  hold" — the count `attachAll` cannot get from `form`, which only carries
    *  action functions (Stage 3a Task 3: the cap needs a live read, not a
@@ -290,36 +290,58 @@ describe("usePhotoPipeline — the per-section 2-photo cap", () => {
     state: "ready",
     photo: stored(key),
   });
+  const readyRun = (n: number) => Array.from({ length: n }, (_, i) => ready(`existing-${i}`));
+  const picks = (n: number) => Array.from({ length: n }, (_, i) => jpeg(`p${i}.jpg`));
+  const addedNames = (form: ReturnType<typeof formSpy>) =>
+    form.addSlot.mock.calls.map(([, slot]) => slot.name);
 
-  it("refuses a third pick for a section that already holds 2, and adds no slot for it", async () => {
+  it("refuses an 11th pick for a section that already holds 10, and adds no slot for it", async () => {
     const form = formSpy();
-    const { result } = mount({ form, sections: sectionWith(ready("existing-0"), ready("existing-1")) });
+    const { result } = mount({ form, sections: sectionWith(...readyRun(10)) });
     await act(async () => {
-      result.current.attachAll(SECTION, [jpeg("third.jpg")]);
+      result.current.attachAll(SECTION, [jpeg("eleventh.jpg")]);
     });
-    expect(form.addSlot, "the section is already at the 2-photo cap").not.toHaveBeenCalled();
+    expect(form.addSlot, "the section is already at the 10-photo cap").not.toHaveBeenCalled();
   });
 
-  it("takes only the first N of a pick that would exceed the cap from empty", async () => {
+  it("attaches a 10th pick to a section holding 9 — the allow-case at the edge", async () => {
+    const form = formSpy();
+    const { result } = mount({ form, sections: sectionWith(...readyRun(9)) });
+    await act(async () => {
+      result.current.attachAll(SECTION, [jpeg("tenth.jpg")]);
+    });
+    expect(addedNames(form)).toEqual(["tenth.jpg"]);
+  });
+
+  it("takes only the first 10 of a 12-file pick from empty", async () => {
     const form = formSpy();
     const { result } = mount({ form, sections: sectionWith() });
     await act(async () => {
-      result.current.attachAll(SECTION, [jpeg("a.jpg"), jpeg("b.jpg"), jpeg("c.jpg")]);
+      result.current.attachAll(SECTION, picks(12));
     });
-    const added = form.addSlot.mock.calls.map(([, slot]) => slot.name);
-    // THE ALLOW-CASE lives inside this same assertion: exactly two attach, not
-    // zero — a picker that refused every file would pass a test that only
-    // checked "the third was refused".
-    expect(added, "only the first two of the three fit the cap").toEqual(["a.jpg", "b.jpg"]);
+    // THE ALLOW-CASE lives inside this same assertion: exactly ten attach, not
+    // zero and not two — the old cap passes "the 11th was refused" too.
+    expect(addedNames(form), "only the first ten of the twelve fit the cap").toEqual(
+      picks(10).map((f) => f.name),
+    );
+  });
+
+  it("takes only the room left: 7 held, 5 picked, the first 3 attach", async () => {
+    const form = formSpy();
+    const { result } = mount({ form, sections: sectionWith(...readyRun(7)) });
+    await act(async () => {
+      result.current.attachAll(SECTION, picks(5));
+    });
+    expect(addedNames(form)).toEqual(["p0.jpg", "p1.jpg", "p2.jpg"]);
   });
 
   it("does not count a FAILED slot toward the cap, so a freed place still attaches", async () => {
     const form = formSpy();
     const { result } = mount({
       form,
-      sections: sectionWith(ready("existing-0"), {
-        key: "existing-1",
-        name: "b.jpg",
+      sections: sectionWith(...readyRun(9), {
+        key: "existing-failed",
+        name: "f.jpg",
         state: "failed",
         message: "boom",
       }),
@@ -327,11 +349,10 @@ describe("usePhotoPipeline — the per-section 2-photo cap", () => {
     await act(async () => {
       result.current.attachAll(SECTION, [jpeg("c.jpg"), jpeg("d.jpg")]);
     });
-    const added = form.addSlot.mock.calls.map(([, slot]) => slot.name);
-    // One place was free (1 ready + 1 failed = 1 counted), so of the two
+    // One place was free (9 ready + 1 failed = 9 counted), so of the two
     // newly picked files exactly one fits — the failed row does not also
-    // block it, and the cap still holds at 2 total.
-    expect(added).toEqual(["c.jpg"]);
+    // block it, and the cap still holds at 10 total.
+    expect(addedNames(form)).toEqual(["c.jpg"]);
   });
 });
 

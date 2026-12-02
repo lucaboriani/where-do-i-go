@@ -754,7 +754,7 @@ Then the four things only this hook can be asked:
 ## the cap seam: `sections` on `PhotoPipelineSeed`
 
 Stage 3a Task 3. `attachAll` has to answer "how many does this section already
-hold" to enforce the 2-photo cap, and `form` is write-only dispatch — no read
+hold" to enforce the per-section photo cap, and `form` is write-only dispatch — no read
 path back into state. `sections: readonly SectionDraft[]` is the seam this
 test proposed and the implementation kept: a reactive seed prop, parallel to
 `coordinatesLive`, read fresh on every pick rather than counted in a ref. A

@@ -12,6 +12,8 @@ import type {
   SectionDraft,
 } from "./actions";
 import type { Draft } from "@/lib/studio/drafts";
+import { SECTION_PHOTO_CAP } from "./actions";
+import { SECTION_PHOTO_MAX } from "@/lib/pod/schema";
 
 const blank: EntryFormState = {
   tripIri: "",
@@ -190,9 +192,9 @@ describe("entryFormReducer — the slots are a section's, not the form's", () =>
   });
 });
 
-/* ─── the belt: `slot-added` must not exceed 2, whoever dispatches it ─────── */
+/* ─── the belt: `slot-added` must not exceed 10, whoever dispatches it ────── */
 
-describe("entryFormReducer — the per-section 2-photo cap (the belt)", () => {
+describe("entryFormReducer — the per-section 10-photo cap (the belt)", () => {
   const decoding = (key: string, name: string): PhotoSlot => ({ key, name, state: "decoding" });
   const ready = (key: string, name: string): PhotoSlot => ({
     key,
@@ -206,24 +208,35 @@ describe("entryFormReducer — the per-section 2-photo cap (the belt)", () => {
     state: "failed",
     message: "boom",
   });
+  const readyRun = (n: number) => Array.from({ length: n }, (_, i) => ready(`k${i}`, `${i}.jpg`));
 
-  it("refuses a third slot-added for a section that already holds 2", () => {
-    const atCap = withSections({
-      id: "a",
-      text: "",
-      slots: [ready("k0", "a.jpg"), ready("k1", "b.jpg")],
+  it("is the schema's cap, so the studio cannot author what a read rejects", () => {
+    expect(SECTION_PHOTO_CAP).toBe(10);
+    expect(SECTION_PHOTO_CAP).toBe(SECTION_PHOTO_MAX);
+  });
+
+  it("accepts the 10th slot-added for a section holding 9 — the allow-case", () => {
+    const nine = withSections({ id: "a", text: "", slots: readyRun(9) });
+    const next = entryFormReducer(nine, {
+      kind: "slot-added",
+      sectionId: "a",
+      slot: decoding("k9", "9.jpg"),
     });
+    expect(next.sections[0].slots.map((s) => s.key)).toEqual(readyRun(10).map((s) => s.key));
+  });
+
+  it("refuses an 11th slot-added for a section that already holds 10", () => {
+    const atCap = withSections({ id: "a", text: "", slots: readyRun(10) });
     const next = entryFormReducer(atCap, {
       kind: "slot-added",
       sectionId: "a",
-      slot: decoding("k2", "c.jpg"),
+      slot: decoding("k10", "10.jpg"),
     });
     // UI-level disabling is the first line of defence; this is the reducer's
-    // own — a caller that reached `dispatch` directly must still not exceed 2.
-    expect(next.sections[0].slots.map((s) => s.key), "the third slot must not land").toEqual([
-      "k0",
-      "k1",
-    ]);
+    // own — a caller that reached `dispatch` directly must still not exceed 10.
+    expect(next.sections[0].slots.map((s) => s.key), "the 11th slot must not land").toEqual(
+      readyRun(10).map((s) => s.key),
+    );
   });
 
   it("does not count a FAILED slot toward the cap: a freed place still accepts a slot", () => {
@@ -232,14 +245,15 @@ describe("entryFormReducer — the per-section 2-photo cap (the belt)", () => {
     const oneFailed = withSections({
       id: "a",
       text: "",
-      slots: [ready("k0", "a.jpg"), failed("k1", "b.jpg")],
+      slots: [...readyRun(9), failed("kf", "f.jpg")],
     });
     const next = entryFormReducer(oneFailed, {
       kind: "slot-added",
       sectionId: "a",
-      slot: decoding("k2", "c.jpg"),
+      slot: decoding("k9", "9.jpg"),
     });
-    expect(next.sections[0].slots.map((s) => s.key)).toEqual(["k0", "k1", "k2"]);
+    expect(next.sections[0].slots).toHaveLength(11);
+    expect(next.sections[0].slots.at(-1)?.key).toBe("k9");
   });
 });
 

@@ -4,6 +4,7 @@
  * ./notes.md#guard-inside-the-transition
  */
 
+import { SECTION_PHOTO_MAX } from "@/lib/pod/schema";
 import type { Photo, Status as EntryStatus, TravelMode as Mode } from "@/lib/pod/schema";
 import type { Draft } from "@/lib/studio/drafts";
 
@@ -30,7 +31,7 @@ export type PhotoSlot =
   | { key: string; name: string; state: "ready"; photo: Photo }
   | { key: string; name: string; state: "failed"; message: string };
 
-/** ONE SECTION: its prose and its 0–2 photos, under a synthetic `id` that is
+/** ONE SECTION: its prose and its 0–10 photos, under a synthetic `id` that is
  *  stable across a reorder and is never a Pod IRI (§7 sections). */
 export interface SectionDraft {
   id: string;
@@ -43,9 +44,9 @@ export interface SectionDraft {
 let sectionSeq = 0;
 export const sid = (): string => `section-${sectionSeq++}`;
 
-/** 0–2 photos per section (§7; `lib/pod/schema.ts`'s `Section.photos.max(2)`),
+/** 0–SECTION_PHOTO_MAX photos per section (§7; `lib/pod/schema.ts`),
  *  enforced three times over: the reducer, the pipeline and the picker. */
-export const SECTION_PHOTO_CAP = 2;
+export const SECTION_PHOTO_CAP = SECTION_PHOTO_MAX;
 
 /** How many of a section's slots count toward that cap — every state except
  *  `failed`, which freed its place back up. */
@@ -74,7 +75,7 @@ export interface EntryFormState {
   placeName: string;
   locality: string;
   country: string;
-  /** The ordered section list: prose plus 0–2 photos each. Richer than
+  /** The ordered section list: prose plus 0–10 photos each. Richer than
    *  `Draft.sections` — a slot in flight carries no `Photo` yet. */
   sections: SectionDraft[];
   coordinateAuthor: CoordinateAuthor;

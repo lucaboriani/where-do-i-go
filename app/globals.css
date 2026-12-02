@@ -373,6 +373,7 @@ li[data-active] .row-title { color: var(--color-accent-bright); }
 .caption { font-family: var(--font-mono); font-size: 0.76rem; color: var(--color-text-muted); line-height: 1.5; margin: 0.85rem 0 0; }
 
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(0.75rem, 2vw, 1.5rem); }
+.pair > .plate--wide { grid-column: 1 / -1; }
 @media (max-width: 40rem) { .pair { grid-template-columns: 1fr; } }
 
 /* Cross-document view transitions, browser-native and CSS-only (spec §7). Next
