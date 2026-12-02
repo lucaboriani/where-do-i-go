@@ -31,7 +31,7 @@ where it always was.
 >
 > Phase 7 — the visual design — is **complete and merged to `main`** (`f1893a1`, 2026-09-16): the
 > typefaces and type scale, the entry content model reshaped into an ordered list of sections
-> (text + up to two photos each), and the restyled pages, sectioned entry page and editor, and
+> (text + up to ten photos each), and the restyled pages, sectioned entry page and editor, and
 > the map's new look.
 >
 > **Phase 5's draft/publish flow — feature #1, "studio authoring & publishing" — is complete and

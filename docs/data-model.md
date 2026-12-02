@@ -91,7 +91,7 @@ in §7 examples and in `vocab.ts`, nowhere else.
 - `dy:Diary` — the root object, one per Pod
 - `dy:Trip` — a trip; co-typed with `schema:TouristTrip`
 - `dy:Entry` — a diary entry; co-typed with `schema:BlogPosting`
-- `dy:Section` — an ordered part of an entry; its own text and up to two photos
+- `dy:Section` — an ordered part of an entry; its own text and up to ten photos
 - `dy:TripIndex` — the denormalised read model for one trip
 - `dy:IndexEntry` — one row in that read model
 - `dy:PublicationStatus` — the class of publication states
@@ -565,7 +565,7 @@ Notes on this shape:
 
 - **The entry's text lives in `dy:Section`s, ordered by `dy:sortOrder`, not in a single
   `schema:articleBody`.** Each section carries its own `schema:text` and, optionally,
-  `schema:image` — up to two photos, per §2–§3. A photo belongs to the section it illustrates
+  `schema:image` — up to ten photos, per §2–§3. A photo belongs to the section it illustrates
   rather than to the entry as a whole, so the caption and the paragraph stay together as the
   entry is edited.
 - **`schema:hasPart` is domain-clean here**: its domain is `CreativeWork`, and a `BlogPosting`

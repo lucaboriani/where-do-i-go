@@ -1,5 +1,7 @@
 # Sectioned entry — design
 
+> **Amended 2026-12-02:** the per-section cap is now 10 (`SECTION_PHOTO_MAX`); every "two photos", "0–2" and `.max(2)` below reads as ten. See §2 and §8.
+
 An entry stops being *one `schema:articleBody` blob + a flat photo list* and becomes an
 **ordered list of sections**, each carrying its own text and up to two photos. This is a
 content-model change (the RDF contract, the schema, read/write, the studio editor), decided with
@@ -29,6 +31,8 @@ shape); a live Pod (the `dy:` namespace blocker still holds — only disposable 
 exists, which is why there is no migration).
 
 ## 2. The section shape (decided)
+
+> **Amended 2026-12-02:** the per-section cap is now 10 (`SECTION_PHOTO_MAX`, `lib/pod/schema.ts`), not 2.
 
 - **Flexible.** A section may be text-only, photo-only (1–2), or both. Constraint: **at least one**
   of text or ≥1 photo — an empty section is invalid. **At most two** photos.
@@ -148,6 +152,8 @@ The entry editor replaces the single `articleBody` textarea with a **section lis
 - The owner check, the write sequence, ACL handling — all unchanged.
 
 ## 8. The public entry page (the phase-7 look, per section)
+
+> **Amended 2026-12-02:** two or more photos share the `.pair` grid; an odd count's last photo spans it when landscape, and leaves the gap when portrait.
 
 `EntryContent` renders the masthead (display) + meta row as phase-7 already specifies, then the
 sections in order:

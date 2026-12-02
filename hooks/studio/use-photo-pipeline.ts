@@ -38,7 +38,7 @@ export interface PhotoPipelineSeed {
    *  other. ./notes.md#the-touched-ref-moved-into-the-hook-that-reads-it */
   markTouched: () => void;
   /** Live view of every section's slots — how `attachAll` answers "how many
-   *  does this section already hold" for the 2-photo cap. A restored slot on
+   *  does this section already hold" for the per-section photo cap. A restored slot on
    *  an EDIT counts exactly like one picked this session, which rules out a
    *  counter this hook keeps itself. */
   sections: readonly SectionDraft[];
@@ -190,7 +190,7 @@ export function usePhotoPipeline({
     }
   }
 
-  /** Every file from one pick, into one section, capped at 2 per section — a
+  /** Every file from one pick, into one section, capped at `SECTION_PHOTO_CAP` per section — a
    *  FAILED slot frees its place back up. UI-level disabling is the first
    *  refusal; this is the pipeline's own, so a pick that reaches here at all
    *  still cannot exceed the cap. */

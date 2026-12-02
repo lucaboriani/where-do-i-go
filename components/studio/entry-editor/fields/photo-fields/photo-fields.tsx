@@ -14,7 +14,7 @@ export interface PhotoFieldsProps {
   id: string;
   /** One row each, in the order they were picked. */
   slots: readonly PhotoSlot[];
-  /** The visible half of the 2-photo cap (Stage 3a Task 3) — the reducer and
+  /** The visible half of the per-section photo cap (Stage 3a Task 3) — the reducer and
    *  the pipeline are the other two, so this is UX rather than the guarantee. */
   disabled?: boolean;
   /**

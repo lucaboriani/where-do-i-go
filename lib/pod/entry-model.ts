@@ -202,7 +202,7 @@ export function imageObjectQuads(
 }
 
 /** §7.3 `<#section-n>` (spec §3): schema:hasPart from <#it>, dy:Section, its
- *  text, and its 0–2 photos as nested ImageObject fragments. */
+ *  text, and its 0–10 photos as nested ImageObject fragments. */
 export function sectionQuads(frag: Frag, it: NamedNode, sections: Entry["sections"]): Quad[] {
   return sections.flatMap((section, i) => {
     const node = frag(`section-${i + 1}`);

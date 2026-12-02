@@ -79,10 +79,12 @@ export const Photo = z.object({
 });
 export type Photo = z.infer<typeof Photo>;
 
+export const SECTION_PHOTO_MAX = 10;
+
 export const Section = z
   .object({
     text: LangText.optional(),
-    photos: z.array(Photo).max(2),
+    photos: z.array(Photo).max(SECTION_PHOTO_MAX),
     sortOrder: z.number().int(),
   })
   .refine((s) => s.text !== undefined || s.photos.length > 0, {

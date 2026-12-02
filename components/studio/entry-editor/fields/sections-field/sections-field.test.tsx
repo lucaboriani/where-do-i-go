@@ -130,7 +130,7 @@ describe("the section list renders one card per section, each independently addr
   });
 });
 
-describe("the section list disables a section's picker once it holds 2 photos", () => {
+describe("the section list disables a section's picker once it holds 10 photos", () => {
   // DISABLE, not hide, at the cap — the plan left it open.
   // ./notes.md#the-cap-refusal-is-disable-not-hide
   const ready = (key: string) => ({
@@ -139,32 +139,33 @@ describe("the section list disables a section's picker once it holds 2 photos", 
     state: "ready" as const,
     photo: { contentUrl: `${MEDIA}/${key}/web.webp` },
   });
+  const readyRun = (n: number) => Array.from({ length: n }, (_, i) => ready(`p${i}`));
 
-  it("disables the picker once a section already holds 2 photos", () => {
-    const atCap: SectionDraft[] = [{ id: "s-full", text: "", slots: [ready("a"), ready("b")] }];
+  it("disables the picker once a section already holds 10 photos", () => {
+    const atCap: SectionDraft[] = [{ id: "s-full", text: "", slots: readyRun(10) }];
     render(<SectionsField {...props({ sections: atCap })} />);
 
     expect(within(sectionCard(1)).getByLabelText(/photos/i)).toBeDisabled();
   });
 
-  it("keeps the picker enabled below the cap — the allow-case", () => {
+  it("keeps the picker enabled at 9 — the allow-case, one below the cap", () => {
     // Without this, a component that disabled every picker unconditionally
-    // would pass the test above for the wrong reason.
-    const oneReady: SectionDraft[] = [{ id: "s-partial", text: "", slots: [ready("a")] }];
-    render(<SectionsField {...props({ sections: oneReady })} />);
+    // would pass the test above for the wrong reason; and at 2 it is the old cap.
+    const nine: SectionDraft[] = [{ id: "s-partial", text: "", slots: readyRun(9) }];
+    render(<SectionsField {...props({ sections: nine })} />);
 
     expect(within(sectionCard(1)).getByLabelText(/photos/i)).not.toBeDisabled();
   });
 
   it("does not count a FAILED pick toward the cap: a freed place stays enabled", () => {
-    const oneFailed: SectionDraft[] = [
+    const nineAndFailed: SectionDraft[] = [
       {
         id: "s-mixed",
         text: "",
-        slots: [ready("a"), { key: "b", name: "b.jpg", state: "failed", message: "too large" }],
+        slots: [...readyRun(9), { key: "f", name: "f.jpg", state: "failed", message: "too large" }],
       },
     ];
-    render(<SectionsField {...props({ sections: oneFailed })} />);
+    render(<SectionsField {...props({ sections: nineAndFailed })} />);
 
     expect(within(sectionCard(1)).getByLabelText(/photos/i)).not.toBeDisabled();
   });
