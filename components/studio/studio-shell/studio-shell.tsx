@@ -28,6 +28,7 @@ import {
 } from "@/lib/pod/read";
 import StudioHeader from "@/components/studio/studio-header";
 import EntriesList from "@/components/studio/entries-list";
+import PrivacySettings from "@/components/studio/privacy-settings";
 import EntryEditor from "@/components/studio/entry-editor";
 import TripEditor from "@/components/studio/trip-editor";
 import TripsList from "@/components/studio/trips-list";
@@ -79,6 +80,9 @@ export interface StudioShellProps {
    *  Set by `/studio/trips/[slug]/[entry]`'s page, sibling to `editTripSlug`.
    *  ./notes.md#the-entry-editor-routing-props */
   editEntry?: { tripSlug: string; entrySlug: string };
+  /** The §7.6 form. Set by `/studio/settings`'s page; takes priority over every
+   *  other routing prop, `tripsHome` included. */
+  privacySettings?: boolean;
 }
 
 /** Where the enumeration has got to. `pending` IS A STATE, NEVER A RESULT, and
@@ -102,6 +106,7 @@ export default function StudioShell({
   editTripSlug,
   newEntryTripSlug,
   editEntry,
+  privacySettings,
 }: StudioShellProps) {
   const [state, setState] = useState<SessionState>({ status: "restoring" });
   const [failure, setFailure] = useState<string | null>(null);
@@ -142,6 +147,7 @@ export default function StudioShell({
     view.status === "owner" &&
     trips === undefined &&
     !tripsHome &&
+    !privacySettings &&
     !newTrip &&
     editTripSlug === undefined &&
     newEntryTripSlug === undefined &&
@@ -210,6 +216,7 @@ export default function StudioShell({
           editTripSlug={editTripSlug}
           newEntryTripSlug={newEntryTripSlug}
           editEntry={editEntry}
+          privacySettings={privacySettings}
           onSignIn={onSignIn}
         />
         {failure !== null && (
@@ -235,6 +242,7 @@ function Body({
   editTripSlug,
   newEntryTripSlug,
   editEntry,
+  privacySettings,
   onSignIn,
 }: {
   view: StudioState;
@@ -258,6 +266,7 @@ function Body({
   /** See `StudioShellProps.newEntryTripSlug`/`.editEntry`'s own docblocks. */
   newEntryTripSlug: string | undefined;
   editEntry: { tripSlug: string; entrySlug: string } | undefined;
+  privacySettings: boolean | undefined;
   onSignIn: () => void;
 }) {
   switch (view.status) {
@@ -303,7 +312,14 @@ function Body({
     case "owner":
       return (
         <>
-          {newTrip === true || editTripSlug !== undefined ? (
+          {privacySettings ? (
+            <PrivacySettings
+              session={session}
+              settingsUrl={settingsUrl}
+              podRoot={podRoot}
+              webId={view.webId}
+            />
+          ) : newTrip === true || editTripSlug !== undefined ? (
             // Ahead of `tripsHome`, deliberately: `studio-client.tsx` sets
             // `tripsHome` unconditionally, and both routes below it pass it
             // straight through — this is what stops a create/edit route

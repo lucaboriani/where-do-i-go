@@ -34,6 +34,12 @@ export default function StudioHeader({
             >
               {"Trips"}
             </Link>
+            <Link
+              href="/studio/settings"
+              className="shrink-0 cursor-pointer whitespace-nowrap border border-hairline bg-surface px-4 py-2 hover:bg-hairline"
+            >
+              {"Privacy"}
+            </Link>
             <button
               type="button"
               onClick={onSignOut}

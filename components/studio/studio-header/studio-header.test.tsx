@@ -61,4 +61,16 @@ describe("StudioHeader", () => {
     renderHeader({ canSignOut: false });
     expect(screen.queryAllByRole("link", { name: "Trips" })).toHaveLength(0);
   });
+
+  it("links to /studio/settings as Privacy, inside the banner, when canSignOut", () => {
+    renderHeader({ canSignOut: true });
+    const link = screen.getByRole("link", { name: "Privacy" });
+    expect(screen.getByRole("banner")).toContainElement(link);
+    expect(link).toHaveAttribute("href", "/studio/settings");
+  });
+
+  it("renders no Privacy link when canSignOut is false", () => {
+    renderHeader({ canSignOut: false });
+    expect(screen.queryAllByRole("link", { name: "Privacy" })).toHaveLength(0);
+  });
 });

@@ -538,37 +538,50 @@ export async function readPrivacySettings(
   url: string,
   opts?: ReadOptions,
 ): Promise<Result<PrivacySettings>> {
+  const read = await readPrivacySettingsWithEtag(url, opts);
+  return read.ok ? ok(read.value.settings) : read;
+}
+
+/** `readPrivacySettings`, plus the ETag the studio's settings form updates with
+ *  (§10). Mirrors `readTripWithEtag`. */
+export async function readPrivacySettingsWithEtag(
+  url: string,
+  opts?: ReadOptions,
+): Promise<Result<{ settings: PrivacySettings; etag: string | null }>> {
   const fetched = await fetchTurtle(url, opts);
   if (!fetched.ok) return fetched;
-  const { quads } = fetched.value;
+  const { quads, etag } = fetched.value;
+  const parsed = guard(() => privacySettingsOf(quads, url));
+  return parsed.ok ? ok({ settings: parsed.value, etag }) : parsed;
+}
 
-  return guard(() => {
-    const v = viewOf(quads, itOf(url));
-    if (!v.exists) throw new Bail({ kind: "shape", url, issues: ["no <#it> subject"] });
+/** The §7.6 parse, throwing form — mirrors `tripOf`. */
+function privacySettingsOf(quads: Quad[], url: string): PrivacySettings {
+  const v = viewOf(quads, itOf(url));
+  if (!v.exists) throw new Bail({ kind: "shape", url, issues: ["no <#it> subject"] });
 
-    const lat = take(decimal(v, DY.homeLat, url));
-    const long = take(decimal(v, DY.homeLong, url));
-    const radiusMeters = take(integer(v, DY.homeRadiusMeters, url));
+  const lat = take(decimal(v, DY.homeLat, url));
+  const long = take(decimal(v, DY.homeLong, url));
+  const radiusMeters = take(integer(v, DY.homeRadiusMeters, url));
 
-    // ALL THREE OR NONE, decided here rather than in the schema because Zod
-    // cannot tell "absent" from "absent" once the object is built. ANY of them
-    // present commits to a home region, so a missing sibling is a shape error
-    // rather than a silent downgrade to no protection.
-    // ./notes.md#readprivacysettings-against-readownerprofile-five-differences-all-deliberate
-    const declaresHome = lat !== undefined || long !== undefined || radiusMeters !== undefined;
+  // ALL THREE OR NONE, decided here rather than in the schema because Zod
+  // cannot tell "absent" from "absent" once the object is built. ANY of them
+  // present commits to a home region, so a missing sibling is a shape error
+  // rather than a silent downgrade to no protection.
+  // ./notes.md#readprivacysettings-against-readownerprofile-five-differences-all-deliberate
+  const declaresHome = lat !== undefined || long !== undefined || radiusMeters !== undefined;
 
-    return validate(
-      PrivacySettings,
-      {
-        iri: itOf(url),
-        schemaVersion: schemaVersionOf(v, url),
-        home: declaresHome ? { lat, long, radiusMeters } : undefined,
-        defaultPrecisionMeters: take(integer(v, DY.defaultPrecisionMeters, url)),
-        modified: take(offsetDateTime(v, DCTERMS.modified, url)),
-      },
-      url,
-    );
-  });
+  return validate(
+    PrivacySettings,
+    {
+      iri: itOf(url),
+      schemaVersion: schemaVersionOf(v, url),
+      home: declaresHome ? { lat, long, radiusMeters } : undefined,
+      defaultPrecisionMeters: take(integer(v, DY.defaultPrecisionMeters, url)),
+      modified: take(offsetDateTime(v, DCTERMS.modified, url)),
+    },
+    url,
+  );
 }
 
 /**

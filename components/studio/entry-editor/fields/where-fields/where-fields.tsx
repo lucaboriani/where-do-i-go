@@ -4,6 +4,7 @@
  * every value and every callback arrives as a prop. ./notes.md#props-only
  */
 
+import Link from "next/link";
 import { precisionLabel } from "@/lib/place/precision";
 import Field, { CONTROL } from "../../field";
 
@@ -60,7 +61,7 @@ const COORDINATE_SOURCE_ID = "entry-coordinate-source";
 const coordinateSourceNote = (name: string) =>
   `Latitude and longitude came from ${name}. Type in either box to replace them.`;
 
-/** 161 code lines against the 200 bound, over the 130 tendency and staying
+/** 166 code lines against the 200 bound, over the 130 tendency and staying
  *  there: the hold boundary IS a real seam, and cutting along it was measured at
  *  199 lines across three functions, with §9's asymmetry left with no single
  *  component to pin it in. ./notes.md#task-7-measured-the-split-and-161-stays */
@@ -243,7 +244,14 @@ export default function WhereFields({
       )}
       {/* The failure as `describe()` renders it, OUTSIDE the association:
           ./notes.md#why-the-three-above-are-dead-on-screen-and-associated */}
-      {settingsDetail !== null && <p className="text-sm text-muted-foreground">{settingsDetail}</p>}
+      {settingsDetail !== null && (
+        <p className="text-sm text-muted-foreground">
+          {`${settingsDetail} `}
+          <Link href="/studio/settings" className="underline">
+            {"Open privacy settings"}
+          </Link>
+        </p>
+      )}
     </>
   );
 }

@@ -52,19 +52,22 @@ describe("the ACL import fence covers @inrupt/solid-client subpaths", () => {
 
 // Here, not in guardrails.test.ts: that file sits at 997 of its 1000-line bound.
 // Mirrors its save-entry rows (~L724): three public paths, relative, `.ts`.
-describe("lib/pod/delete is fenced like lib/pod/write", () => {
+describe.each([
+  ["delete", "hooks/studio/use-delete.ts"],
+  ["privacy-write", "hooks/studio/use-privacy-settings.ts"],
+])("lib/pod/%s is fenced like lib/pod/write", (mod, studioHook) => {
   const importing = (spec: string) =>
     `import * as mod from "${spec}";\nexport default function T() { return <div>{String(mod)}</div>; }\n`;
 
   it.each([
-    ["app/(public)/thing.tsx", "@/lib/pod/delete"],
-    ["components/public/thing.tsx", "@/lib/pod/delete"],
-    ["app/not-found.tsx", "@/lib/pod/delete"],
-    ["components/public/thing.tsx", "../../lib/pod/delete"],
-    ["app/(public)/trips/[slug]/page.tsx", "../../../../lib/pod/delete"],
-    ["app/(public)/thing.tsx", "@/lib/pod/delete.ts"],
+    ["app/(public)/thing.tsx", `@/lib/pod/${mod}`],
+    ["components/public/thing.tsx", `@/lib/pod/${mod}`],
+    ["app/not-found.tsx", `@/lib/pod/${mod}`],
+    ["components/public/thing.tsx", `../../lib/pod/${mod}`],
+    ["app/(public)/trips/[slug]/page.tsx", `../../../../lib/pod/${mod}`],
+    ["app/(public)/thing.tsx", `@/lib/pod/${mod}.ts`],
   ])("rejects %s importing %s", async (path, spec) => {
-    const control = spec.replace("delete", "save-entry");
+    const control = spec.replace(mod, "save-entry");
     expect(control, "control specifier must differ").not.toBe(spec);
     expect(ruleIds(await lint(path, importing(control))), "control: save-entry is fenced here").toContain(
       "no-restricted-imports",
@@ -77,11 +80,11 @@ describe("lib/pod/delete is fenced like lib/pod/write", () => {
   });
 
   it.each([
-    ["app/(studio)/studio/page.tsx", "@/lib/pod/delete"],
-    ["components/studio/trip-list/trip-list.tsx", "@/lib/pod/delete"],
-    ["hooks/studio/use-delete.ts", "@/lib/pod/delete"],
-  ])("allows %s to import %s", async (path, spec) => {
-    const msgs = await lint(path, `import * as mod from "${spec}";\nexport default String(mod);\n`);
+    ["app/(studio)/studio/page.tsx"],
+    ["components/studio/trip-list/trip-list.tsx"],
+    [studioHook],
+  ])("allows %s to import it", async (path) => {
+    const msgs = await lint(path, `import * as mod from "@/lib/pod/${mod}";\nexport default String(mod);\n`);
     expect(fatals(msgs)).toEqual([]);
     expect(ruleIds(msgs)).not.toContain("no-restricted-imports");
   });
