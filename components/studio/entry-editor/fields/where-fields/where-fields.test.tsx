@@ -187,6 +187,26 @@ describe("the where group says why the coordinate is dead, on all three controls
       expect(describedTextOf(screen.getByLabelText(label))).not.toContain("404");
   });
 
+  it("links the could-not-be-read note to /studio/settings, where the owner can fix it", () => {
+    const detail = "https://pod.example/travel/settings/privacy.ttl returned HTTP 404";
+    render(
+      <WhereFields
+        {...props({ coordinatesLive: false, coordinateNote: NO_SETTINGS, settingsDetail: detail })}
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: /settings/i })).toHaveAttribute("href", "/studio/settings");
+  });
+
+  it("offers no settings link while the answer is outstanding, or once it is in", () => {
+    // Checking: a note, but no detail — the owner must not be told what the answer is.
+    render(<WhereFields {...props({ coordinatesLive: false, coordinateNote: "Waiting." })} />);
+    expect(screen.queryByRole("link", { name: /settings/i })).toBeNull();
+    cleanup();
+    render(<WhereFields {...props()} />);
+    expect(screen.queryByRole("link", { name: /settings/i })).toBeNull();
+  });
+
   it("renders nothing for a detail it was not given", () => {
     render(<WhereFields {...props({ coordinatesLive: false, coordinateNote: NO_SETTINGS })} />);
 

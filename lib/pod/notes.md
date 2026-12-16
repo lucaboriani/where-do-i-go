@@ -261,7 +261,8 @@ deliberately writes no document into it (§5). So every fresh deployment fails
 this read until the owner sets a home region, and §9 makes that mean "no
 coordinates are published". That is intended. It is also something the studio has
 to *say*: an entry silently losing its map pin becomes a bug report, whereas "you
-have not set a home region yet" is a one-time setup step with an obvious fix.
+have not set a home region yet" is a one-time setup step with an obvious fix —
+the owner writes the document at `/studio/settings`.
 
 ## readOwnerProfile: three things unlike every other read here
 

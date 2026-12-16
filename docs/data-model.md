@@ -179,13 +179,13 @@ so a rename after the first write means migrating Pods you do not control. That 
 this was renamed on 2026-09-06 rather than left: the condition it named — "if it is going to
 change it has to change *before* that write" — still held. **Nothing had ever written a
 `privacy.ttl`**: `initialiseContainers()` creates `/travel/settings/` and deliberately writes no
-document into it (§5, §9), the studio has no control that writes one, and the only `privacy.ttl`
-in existence is the one `test/integration/pod-access.integration.test.ts` PUTs into a disposable local
+document into it (§5, §9), the studio then had no control that wrote one, and the only `privacy.ttl`
+in existence was the one `test/integration/pod-access.integration.test.ts` PUTs into a disposable local
 Community Solid Server. Agreed with the owner before the edit, per CLAUDE.md.
 
-That window is now closed for all four terms. The next thing to write one of these is the studio,
-and after that a rename costs a migration — so `dy:homeLat`, `dy:homeLong`, `dy:homeRadiusMeters`
-and `dy:defaultPrecisionMeters` are fixed. Do not "tidy" them afterwards.
+That window is now closed for all four terms. The studio's `/studio/settings` form has written
+`privacy.ttl` since 2026-12-16, so a rename costs a migration: `dy:homeLat`, `dy:homeLong`,
+`dy:homeRadiusMeters` and `dy:defaultPrecisionMeters` are fixed. Do not "tidy" them afterwards.
 
 ### On travel modes and schema.org
 
@@ -1140,11 +1140,11 @@ nothing else.
   spelling was the odd one out in its own document.
 - **It was free, and it stops being free next.** Rule 4 makes a predicate permanent from the
   first write, and revision 4's own note said the rename had to happen before that write or not
-  at all. Nothing has written a `privacy.ttl`: `initialiseContainers()` creates
-  `/travel/settings/` and writes no document into it (§5), the studio has no control that writes
-  one, and the only instance anywhere is the fixture `test/integration/pod-access.integration.test.ts` PUTs
-  into a disposable local Community Solid Server. The `dy:` namespace is also still
-  `example.org`, so no live Pod holds one either.
+  at all. At the time nothing had written a `privacy.ttl`: `initialiseContainers()` creates
+  `/travel/settings/` and writes no document into it (§5), the studio had no control that wrote
+  one (`/studio/settings` has since 2026-12-16), and the only instance anywhere was the fixture
+  `test/integration/pod-access.integration.test.ts` PUTs into a disposable local Community Solid
+  Server. The `dy:` namespace was also still `example.org`, so no live Pod held one either.
 - No other predicate, class, datatype or fixture changed. §3's naming note now records the
   rename and closes the window on all four privacy terms.
 

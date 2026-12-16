@@ -145,6 +145,38 @@ describe("readPrivacySettings", () => {
 
 /* -------------------------------------------------------------------- URLs */
 
+describe("readPrivacySettingsWithEtag", () => {
+  it("returns the settings AND the ETag the studio updates with (§10)", async () => {
+    const { readPrivacySettingsWithEtag } = await import("@/lib/pod/read");
+    servePod({ [URL_]: PRIVACY_TTL }); // answers with ETag "v1"
+
+    const r = await readPrivacySettingsWithEtag(URL_);
+    expect(r.ok, r.ok ? "" : podDescribe(r.error)).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.etag).toBe('"v1"');
+    expect(r.value.settings.defaultPrecisionMeters).toBe(500);
+    expect(r.value.settings.home).toEqual({ lat: 45.4655, long: 9.1866, radiusMeters: 3000 });
+  });
+
+  it("reports a missing ETag as null rather than inventing one", async () => {
+    const { readPrivacySettingsWithEtag } = await import("@/lib/pod/read");
+    server.use(
+      http.get(URL_, () => HttpResponse.text(PRIVACY_TTL, { headers: { "content-type": "text/turtle" } })),
+    );
+    const r = await readPrivacySettingsWithEtag(URL_);
+    expect(r).toMatchObject({ ok: true, value: { etag: null } });
+  });
+
+  it("keeps a 404 a structured error, as readPrivacySettings does", async () => {
+    const { readPrivacySettingsWithEtag } = await import("@/lib/pod/read");
+    servePod({ [URL_]: 404 });
+    expect(await readPrivacySettingsWithEtag(URL_)).toEqual({
+      ok: false,
+      error: { kind: "http", url: URL_, status: 404 },
+    });
+  });
+});
+
 describe("privacySettingsUrl", () => {
   it("resolves under travel/, not at the Pod root", async () => {
     const { privacySettingsUrl } = await load();
