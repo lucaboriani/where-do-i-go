@@ -1,13 +1,16 @@
 import type { Section } from "@/lib/pod/schema";
 
+type Photo = Section["photos"][number];
+type Kind = "wide" | "lone" | undefined;
+
 /** A reserved-box `<img>`: real width/height set the aspect ratio so layout
  *  never shifts, and blurDataUrl paints until the real photo loads (spec §8). */
-function Plate({ photo, wide }: { photo: Section["photos"][number]; wide?: boolean }) {
+function Plate({ photo, kind }: { photo: Photo; kind?: Kind }) {
   const style: React.CSSProperties = {};
   if (photo.width && photo.height) style.aspectRatio = `${photo.width} / ${photo.height}`;
   if (photo.blurDataUrl) style.backgroundImage = `url("${photo.blurDataUrl}")`;
   return (
-    <div className={wide ? "plate plate--wide" : "plate"} style={style}>
+    <div className={kind ? `plate plate--${kind}` : "plate"} style={style}>
       {/* eslint-disable-next-line @next/next/no-img-element --
           PERMANENT: next/image cannot serve a Pod URL. Remove only if that
           changes. See components/studio/entry-editor/fields/photo-fields. */}
@@ -16,11 +19,20 @@ function Plate({ photo, wide }: { photo: Section["photos"][number]; wide?: boole
   );
 }
 
-/** An odd count's last photo spans the grid when it is landscape, so no gap
- *  is left beside it; portrait or unknown keeps the gap. */
-const spansLast = (photos: Section["photos"]): boolean => {
-  const last = photos.at(-1);
-  return photos.length % 2 === 1 && !!last?.width && !!last.height && last.width > last.height;
+const landscape = (p: Photo) => !!p.width && !!p.height && p.width > p.height;
+
+/** Landscape spans; two consecutive portraits pair; any other portrait sits
+ *  alone in the left column. Input order is never changed. */
+const layout = (photos: Photo[]): Kind[] => {
+  const kinds: Kind[] = [];
+  for (let i = 0; i < photos.length; i++) {
+    if (landscape(photos[i])) kinds.push("wide");
+    else if (i + 1 < photos.length && !landscape(photos[i + 1])) {
+      kinds.push(undefined, undefined);
+      i++;
+    } else kinds.push("lone");
+  }
+  return kinds;
 };
 
 /** A server component: no hooks, no events, nothing to hydrate. One photo
@@ -50,12 +62,8 @@ export function EntrySection({ section }: { section: Section }) {
         <div className="wrap">
           <figure className="entry-figure">
             <div className="pair">
-              {photos.map((photo, i) => (
-                <Plate
-                  key={photo.contentUrl}
-                  photo={photo}
-                  wide={i === photos.length - 1 && spansLast(photos)}
-                />
+              {layout(photos).map((kind, i) => (
+                <Plate key={photos[i].contentUrl} photo={photos[i]} kind={kind} />
               ))}
             </div>
             {caption && <figcaption className="caption">{caption.value}</figcaption>}
