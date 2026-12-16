@@ -44,5 +44,6 @@ describe("flyOptions", () => {
       [140.0, 36.0],
     ]);
     expect(options.animate).toBe(true);
+    expect(options.maxZoom).toBe(9); // the fly to a one-entry trip is capped too
   });
 });

@@ -28,5 +28,7 @@ export function fitOptions(bbox: Bbox) {
     ] as [[number, number], [number, number]],
     padding: 32,
     animate: false as const,
+    // A one-entry trip's bbox is a point; 9 ≈ island/region; see ./notes.md#the-fit-zoom-cap-is-9
+    maxZoom: 9,
   };
 }

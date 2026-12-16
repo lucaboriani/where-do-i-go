@@ -153,9 +153,19 @@ describe("useMapInstance", () => {
           [BBOX.west, BBOX.south],
           [BBOX.east, BBOX.north],
         ],
-        options: { padding: 32, animate: false },
+        options: { padding: 32, animate: false, maxZoom: 9 },
       },
     ]);
+  });
+
+  it("passes maxZoom 9 to fitBounds for a single-point bbox (a one-entry trip)", async () => {
+    const point = { west: 135.8048, south: 34.6851, east: 135.8048, north: 34.6851 };
+    const opts = harness({ bbox: point });
+    renderHook(() => useMapInstance(opts));
+    await waitFor(() => expect(created).toHaveLength(1));
+    created[0].emit("style.load");
+    expect(created[0].fitted).toHaveLength(1);
+    expect(created[0].fitted[0]).toMatchObject({ options: { maxZoom: 9 } });
   });
 
   it("skips fitBounds when the index has no bbox, rather than fitting a null island", async () => {
@@ -164,6 +174,56 @@ describe("useMapInstance", () => {
     await waitFor(() => expect(created).toHaveLength(1));
     created[0].emit("style.load");
     expect(created[0].fitted).toHaveLength(0);
+  });
+
+  describe("refitting on resize (./notes.md#why-the-camera-refits-on-resize)", () => {
+    // jsdom lays nothing out, so clientWidth/Height are 0 unless set by hand.
+    function sized(width: number, height: number) {
+      const opts = harness();
+      const size = { width, height };
+      Object.defineProperty(opts.container.current, "clientWidth", { get: () => size.width });
+      Object.defineProperty(opts.container.current, "clientHeight", { get: () => size.height });
+      return { opts, size };
+    }
+
+    it("refits the bbox when the container's size changed since the last fit", async () => {
+      const { opts, size } = sized(800, 600);
+      renderHook(() => useMapInstance(opts));
+      await waitFor(() => expect(created).toHaveLength(1));
+      created[0].emit("style.load");
+      expect(created[0].fitted).toHaveLength(1);
+      size.width = 384;
+      size.height = 288;
+      created[0].emit("resize");
+      expect(created[0].fitted).toHaveLength(2);
+      expect(created[0].fitted[1]).toEqual(created[0].fitted[0]);
+      // The new size is remembered: a repeat resize at it does not refit again.
+      created[0].emit("resize");
+      expect(created[0].fitted).toHaveLength(2);
+    });
+
+    it("leaves the camera alone on a resize that did not change the size, keeping a user's pan", async () => {
+      const { opts } = sized(800, 600);
+      renderHook(() => useMapInstance(opts));
+      await waitFor(() => expect(created).toHaveLength(1));
+      // Prove the listener exists, so the no-refit below is not a missing handler.
+      expect(created[0].handlers.get("resize")).toHaveLength(1);
+      created[0].emit("style.load");
+      created[0].emit("resize");
+      created[0].emit("resize");
+      expect(created[0].fitted).toHaveLength(1);
+    });
+
+    it("never calls fitBounds without a bbox, on style.load or on a real resize", async () => {
+      const { opts, size } = sized(800, 600);
+      const noBbox = { ...opts, bbox: undefined };
+      renderHook(() => useMapInstance(noBbox));
+      await waitFor(() => expect(created).toHaveLength(1));
+      created[0].emit("style.load");
+      size.width = 384;
+      created[0].emit("resize");
+      expect(created[0].fitted).toHaveLength(0);
+    });
   });
 
   it("reports ready only once the map says load, not when the import resolves", async () => {

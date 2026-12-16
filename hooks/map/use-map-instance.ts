@@ -61,22 +61,21 @@ export function useMapInstance({
       .then(({ Map, AttributionControl, setWorkerUrl }) => {
         if (!live) return;
         setWorkerUrl(WORKER_URL);
-        const { bbox: bounds, styleUrl: url } = latest.current;
         const instance = new Map({
           container: node,
-          style: url ?? buildBasemapStyle(),
+          style: latest.current.styleUrl ?? buildBasemapStyle(),
           attributionControl: false,
         });
         // Never conditional: OpenStreetMap requires it and CLAUDE.md forbids removing it.
         instance.addControl(new AttributionControl({ compact: true }));
+        const fit = fitter(instance, node, () => latest.current.bbox);
         instance.on("style.load", () => {
           instance.setProjection(latest.current.projection ?? PROJECTION);
-          if (bounds !== undefined) {
-            const { bounds: box, ...camera } = fitOptions(bounds);
-            instance.fitBounds(box, camera);
-          }
+          fit.always();
           setStyleLoaded(true);
         });
+        // Refit only when the pane's size changed. ./notes.md#why-the-camera-refits-on-resize
+        instance.on("resize", fit.ifResized);
         instance.once("load", () => setOutcome("ready"));
         map.current = instance;
         setInstance(instance);
@@ -103,4 +102,21 @@ export function useMapInstance({
     map: instance,
     styleLoaded,
   };
+}
+
+/** Fits the bbox, remembering the container size it was fitted at. */
+function fitter(map: MapLibreMap, node: HTMLElement, bbox: () => Bbox | undefined) {
+  let fittedAt: string | null = null;
+  const size = () => `${node.clientWidth}x${node.clientHeight}`;
+  const always = () => {
+    const box = bbox();
+    if (box === undefined) return;
+    fittedAt = size();
+    const { bounds, ...camera } = fitOptions(box);
+    map.fitBounds(bounds, camera);
+  };
+  const ifResized = () => {
+    if (fittedAt !== null && fittedAt !== size()) always();
+  };
+  return { always, ifResized };
 }
