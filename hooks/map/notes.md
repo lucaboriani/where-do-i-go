@@ -51,6 +51,19 @@ attached by the time this hook's effect sees `active: true` — the precondition
 stays unreachable through this component, and is recorded here rather than
 tested, per the deferred finding.
 
+## Why the camera refits on resize
+
+The trip bbox is fitted in `style.load`, at whatever size the container had then. The
+trip pane's container changes size on trip ↔ entry (large pane ↔ the entry route's 24rem map column), so a
+camera fitted at one size is wrong at the other: the active marker fell outside the smaller pane,
+and back on the trip the fit was about half scale (measured 2026-12-16).
+
+MapLibre's `ResizeObserver` fires `resize` after resizing the canvas; the hook refits there,
+but **only if the container's size differs from the size of the last fit**. A `resize` that
+changed nothing (or fired twice for one change) leaves a panned camera alone. A real size change
+— route, or the window — does discard a pan; that is the chosen trade. Showing the minimised
+column is not a size change (same box, `visibility` only), so it never refits.
+
 ## Why styleLoaded is not isStyleLoaded()
 
 Measured 2026-09-11, real Chromium against `e2e/trip-map.spec.ts`'s tile stubbing (TileJSON

@@ -166,3 +166,10 @@ legible as a dasharray (`dashes.ts`, removed); now it fades and widens instead
 feature-state — so the leg reads as a journey with a direction rather than a
 straight line between two pins, and the casing that used to frame it
 (decision §34) is gone because a cased arc read as a second competing route.
+
+## The fit zoom cap is 9
+
+A trip with a single located entry has a zero-area bbox, which `fitBounds` would fit at the
+map's maximum zoom — street level, with no context. `fitOptions` caps the fit at 9, roughly an
+island or region, so a one-entry trip shows where it is. `flyOptions` spreads `fitOptions`, so
+the fly is capped too.

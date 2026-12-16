@@ -592,6 +592,16 @@ trips, measured".
 **Also considered:** mounting the map in `page.tsx` with a client-side cache keyed by slug —
 rejected as a second state machine reimplementing what the router already guarantees.
 
+**Amended 2026-12-16.** "The map is above the page content on every entry route" no longer holds
+on desktop: the map stays mounted, but on entry routes `≥48rem` it is **minimised by default**
+behind a "Show map" button (reset on arrival from the trip page; entry → entry keeps it), the
+entry reads full width, and showing it opens the map as a fixed 24rem right-hand column
+beside a narrowed entry, never over it, refitted to the trip. Hiding
+is CSS keyed on `.trip-shell[data-map]`, never a conditional render, so the one instance survives.
+The trip page and phones are unchanged. Spec:
+`docs/superpowers/specs/2026-12-16-entry-full-width.md`; mechanism:
+`components/public/trip-shell/notes.md`.
+
 ---
 
 ## 29. Marker placeholders are a CSS skeleton, not a field in the index

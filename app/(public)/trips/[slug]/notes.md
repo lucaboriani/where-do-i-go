@@ -13,7 +13,9 @@ Put the same map in `page.tsx` and every navigation to an entry would tear down
 a WebGL context and build a new one, with the tiles refetched and the camera
 reset. The invariant would be violated by the file it lives in.
 
-The layout now also owns the shell: `.trip-map-pane` and `<MapSheet>` render as
+The layout now also owns the shell, rendered through `<TripShell>`
+(`components/public/trip-shell`, a client component because the entry-route map
+toggle needs the selected segment): `.trip-map-pane` and `<MapSheet>` render as
 SIBLINGS under `.trip-shell`, never one inside the other. That is what makes
 the never-remounted rule structural rather than a discipline — a snap point or
 a breakpoint can only ever affect the sheet's own subtree, so no code path

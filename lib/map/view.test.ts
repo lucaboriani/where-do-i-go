@@ -23,6 +23,13 @@ describe("fitOptions", () => {
   it("never animates, so the first paint is already the trip", () => {
     expect(fitOptions({ west: 1, south: 2, east: 3, north: 4 }).animate).toBe(false);
   });
+
+  // A one-entry trip has west==east, south==north; uncapped, MapLibre fits it at max zoom.
+  it("caps a trip fit at zoom 9, so a single-point bbox is not fitted at street level", () => {
+    const point = { west: 135.8048, south: 34.6851, east: 135.8048, north: 34.6851 };
+    expect(fitOptions(point).maxZoom).toBe(9);
+    expect(fitOptions({ west: 1, south: 2, east: 3, north: 4 }).maxZoom).toBe(9);
+  });
 });
 
 describe("projections", () => {

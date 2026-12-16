@@ -174,6 +174,8 @@
    so it needs its own size — "First night in Shinjuku" overflowed .display's
    9vw at 1002px in that 448px box. One clamp for both widths, no media query. */
 .entry-title { font-size: clamp(2.25rem, 7vw, 3rem); }
+/* Trip title, masthead and mobile: a step below .display; must follow it to win. */
+.trip-title { font-size: clamp(2.25rem, 7vw, 5.5rem); }
 .display-sm {
   margin: 0;
   font-weight: 700;
@@ -288,6 +290,9 @@ li[data-active] .row-title { color: var(--color-accent-bright); }
   border-top: 1px solid var(--color-hairline);
 }
 
+/* Desktop only: shown in the 48rem block below. */
+.trip-map-toggle { display: none; }
+
 .trip-sheet-handle {
   position: sticky;
   top: 0;
@@ -338,6 +343,50 @@ li[data-active] .row-title { color: var(--color-accent-bright); }
     min-height: 0;
     border-top: 0;
     background: transparent;
+  }
+
+  /* Entry routes: the sheet is full width while minimised; shown, the map takes a
+     fixed right column and the sheet steps aside. Never unmounted.
+     components/public/trip-shell/notes.md */
+  .trip-shell[data-map] {
+    display: block;
+  }
+  .trip-shell[data-map] .trip-map-pane {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: 24rem;
+    height: 100dvh;
+    z-index: 20;
+    border-left: 1px solid var(--color-hairline);
+  }
+  .trip-shell[data-map="shown"] .trip-sheet {
+    margin-right: 24rem;
+  }
+  /* Hidden at column size, not display:none: the map still lazy-mounts and
+     its camera is already fitted to the column when shown. */
+  /* `*` too: MapLibre's compact attribution sets visibility:visible itself. */
+  .trip-shell[data-map="minimised"] .trip-map-pane,
+  .trip-shell[data-map="minimised"] .trip-map-pane * {
+    visibility: hidden;
+  }
+  /* Room below the entry, and for scrollIntoView, so the fixed toggle covers none of it. */
+  .trip-shell[data-map] .trip-sheet-body {
+    padding-bottom: 4.5rem;
+  }
+  html:has(.trip-shell[data-map]) {
+    scroll-padding-bottom: 4.5rem;
+  }
+  .trip-map-toggle {
+    display: block;
+    position: fixed;
+    right: 1rem;
+    bottom: 1rem;
+    z-index: 30;
+  }
+  /* Shown: top of the map column, clear of the entry and the bottom-right attribution. */
+  .trip-shell[data-map="shown"] .trip-map-toggle {
+    top: 1rem;
+    bottom: auto;
   }
 }
 

@@ -1,7 +1,7 @@
 import { Suspense } from "react";
-import MapSheet from "@/components/public/map-sheet";
 import TripHighlightProvider from "@/components/public/trip-highlight";
 import TripMap from "@/components/public/trip-map";
+import TripShell from "@/components/public/trip-shell";
 import { MAP_FRAME_CLASS } from "@/lib/map/frame";
 import { config } from "@/lib/config";
 import { getTripIndex } from "@/lib/pod/cached";
@@ -25,14 +25,15 @@ export default function TripLayout({
       {/* A slow getTrip() in TripMasthead must not block the whole layout's
           stream on a non-SSG slug — same reasoning as the map pane below. */}
       <Suspense fallback={null}>{masthead}</Suspense>
-      <div className="trip-shell">
-        <div className="trip-map-pane">
+      <TripShell
+        map={
           <Suspense fallback={<div aria-hidden className={MAP_FRAME_CLASS} />}>
             <MapForTrip params={params} />
           </Suspense>
-        </div>
-        <MapSheet>{children}</MapSheet>
-      </div>
+        }
+      >
+        {children}
+      </TripShell>
     </TripHighlightProvider>
   );
 }

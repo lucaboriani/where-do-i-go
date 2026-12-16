@@ -66,8 +66,10 @@ test.describe("the timeline and the map highlight each other", () => {
     // A fresh navigation straight onto the route: useSelectedLayoutSegment
     // supplies the highlight before any hover or focus event could fire.
     await page.goto(`${TRIP}/2026-03-29-arrival`);
-    const frame = page.getByRole("region", { name: "Trip map" });
-    // Scoped to the map frame — see the first test in this file.
-    await expect(frame.locator('[data-slug="2026-03-29-arrival"]')).toHaveClass(/ring-2/);
+    // By the pane, not the "Trip map" region: on desktop the entry route's map
+    // is minimised (visibility:hidden), so it has no role, and clicking "Show
+    // map" first would put a pointer on the page. Scoped as in the first test.
+    const pane = page.locator(".trip-map-pane");
+    await expect(pane.locator('[data-slug="2026-03-29-arrival"]')).toHaveClass(/ring-2/);
   });
 });
