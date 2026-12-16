@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { EntrySection } from "./entry-section";
 
@@ -56,79 +58,94 @@ describe("EntrySection", () => {
   });
 });
 
-/* ─── 3..10 photos: one grid, and a landscape last photo on an odd count ─── */
+/* ─── 2..10 photos: rows by orientation, in sortOrder, never reordered ─── */
 
-const LANDSCAPE = { width: 1600, height: 1067 };
-const PORTRAIT = { width: 1067, height: 1600 };
+const L = { width: 1600, height: 1067 };
+const P = { width: 1067, height: 1600 };
 const SQUARE = { width: 1200, height: 1200 };
+const UNKNOWN = { width: undefined, height: undefined };
 
-/** n distinct photos, each landscape unless `last` overrides the final one. */
-const many = (n: number, last: object = {}) =>
-  Array.from({ length: n }, (_, i) =>
-    photo({
-      contentUrl: `https://pod/m/${i}/web.webp`,
-      caption: { value: `caption ${i}`, language: "en" },
-      ...LANDSCAPE,
-      ...(i === n - 1 ? last : {}),
-    }),
+/** One photo per dimension object, distinct URLs in input order. */
+const seq = (...dims: object[]) =>
+  dims.map((d, i) =>
+    photo({ contentUrl: `https://pod/m/${i}/web.webp`, caption: { value: `caption ${i}`, language: "en" }, ...d }),
   );
 
-const renderPhotos = (photos: ReturnType<typeof many>) =>
+const renderPhotos = (photos: ReturnType<typeof seq>) =>
   render(<EntrySection section={{ sortOrder: 1, photos }} />).container;
 
 const plates = (c: HTMLElement) => [...c.querySelectorAll(".pair > .plate")];
-const wide = (c: HTMLElement) => [...c.querySelectorAll(".plate--wide")];
 
-describe("EntrySection — 3 to 10 photos", () => {
-  it.each([3, 4, 5, 7, 10])("renders all %i photos, in order, inside one .pair grid", (n) => {
-    const c = renderPhotos(many(n));
+/** Each plate as W (wide), · (lone portrait) or P (half of a pair). */
+const shape = (c: HTMLElement) =>
+  plates(c).map((el) => {
+    const w = el.classList.contains("plate--wide");
+    const lone = el.classList.contains("plate--lone");
+    if (w && lone) throw new Error("a plate cannot be both wide and lone");
+    return w ? "W" : lone ? "·" : "P";
+  });
+
+describe("EntrySection — 2+ photos laid out by orientation", () => {
+  it.each([
+    ["L L", [L, L], ["W", "W"]],
+    ["P P", [P, P], ["P", "P"]],
+    ["P L", [P, L], ["·", "W"]],
+    ["L P", [L, P], ["W", "·"]],
+    ["P L P", [P, L, P], ["·", "W", "·"]],
+    ["L P P L L L", [L, P, P, L, L, L], ["W", "P", "P", "W", "W", "W"]],
+    ["P P P", [P, P, P], ["P", "P", "·"]],
+    ["P P P P", [P, P, P, P], ["P", "P", "P", "P"]],
+    ["P P P L P P", [P, P, P, L, P, P], ["P", "P", "·", "W", "P", "P"]],
+    ["unknown as portrait: ? ?", [UNKNOWN, UNKNOWN], ["P", "P"]],
+    ["unknown as portrait: ? L", [UNKNOWN, L], ["·", "W"]],
+    ["no width alone", [{ width: undefined }, L], ["·", "W"]],
+    ["no height pairs with P", [{ height: undefined }, P], ["P", "P"]],
+    ["square is not landscape", [SQUARE, L], ["·", "W"]],
+  ])("%s", (_label, dims, expected) => {
+    const c = renderPhotos(seq(...dims));
+    expect(shape(c)).toEqual(expected);
+  });
+
+  it("keeps DOM order equal to input order, never regrouping portraits", () => {
+    const photos = seq(L, P, L, P, P, L, P);
+    const c = renderPhotos(photos);
     expect(c.querySelectorAll(".pair")).toHaveLength(1);
     expect([...c.querySelectorAll(".pair img")].map((i) => i.getAttribute("src"))).toEqual(
-      many(n).map((p) => p.contentUrl),
+      photos.map((p) => p.contentUrl),
     );
-    // Nothing rendered outside the grid either — not a bleed figure beside it.
-    expect(c.querySelectorAll("img")).toHaveLength(n);
-    expect(plates(c)).toHaveLength(n);
+    expect(c.querySelectorAll("img"), "nothing rendered outside the grid").toHaveLength(7);
+    expect(shape(c)).toEqual(["W", "·", "W", "P", "P", "W", "·"]);
   });
 
   it("keeps the figure caption the FIRST photo's, once", () => {
-    const c = renderPhotos(many(5));
+    const c = renderPhotos(seq(P, L, P, P, L));
     const captions = [...c.querySelectorAll("figcaption")];
     expect(captions.map((f) => f.textContent)).toEqual(["caption 0"]);
     expect(captions[0]).toHaveClass("caption");
   });
 
-  it.each([3, 5, 9])("odd %i with a landscape last photo: only the last plate is wide", (n) => {
-    const c = renderPhotos(many(n));
-    const ps = plates(c);
-    expect(ps).toHaveLength(n);
-    expect(ps.at(-1)).toHaveClass("plate--wide");
-    // Every other photo is landscape too, and none of them may span.
-    expect(wide(c)).toEqual([ps.at(-1)]);
-  });
-
-  it.each([
-    ["portrait", PORTRAIT],
-    ["square", SQUARE],
-    ["no width", { width: undefined }],
-    ["no height", { height: undefined }],
-    ["no dimensions", { width: undefined, height: undefined }],
-  ])("odd count, last photo %s: no plate is wide (the gap stays)", (_label, last) => {
-    const c = renderPhotos(many(5, last));
-    expect(plates(c), "the photos still render").toHaveLength(5);
-    expect(wide(c)).toEqual([]);
-  });
-
-  it.each([2, 4, 6, 10])("even %i, every photo landscape: no plate is wide", (n) => {
-    const c = renderPhotos(many(n));
-    expect(plates(c), "the photos still render").toHaveLength(n);
-    expect(wide(c)).toEqual([]);
-  });
-
-  it("one photo stays a bleed figure, not a grid, and not wide", () => {
-    const c = renderPhotos(many(1));
+  it.each([[L], [P], [UNKNOWN]])("one photo stays a bleed figure, neither wide nor lone", (d) => {
+    const c = renderPhotos(seq(d));
     expect(c.querySelector(".entry-figure--bleed .plate")).not.toBeNull();
     expect(c.querySelector(".pair")).toBeNull();
-    expect(wide(c)).toEqual([]);
+    expect(c.querySelectorAll(".plate--wide, .plate--lone")).toHaveLength(0);
+  });
+});
+
+// jsdom has no layout, so the grid half of the contract is a CSS-presence check.
+const CSS = readFileSync(resolve(process.cwd(), "app/globals.css"), "utf8");
+const rule = (sel: RegExp) => CSS.match(new RegExp(sel.source + String.raw`\s*{([^}]*)}`))?.[1] ?? "";
+
+describe("app/globals.css — the photo grid", () => {
+  it("spans a wide plate across the grid", () => {
+    expect(rule(/\.pair > \.plate--wide/)).toMatch(/grid-column:\s*1\s*\/\s*-1/);
+  });
+
+  it("pins a lone plate to the left column", () => {
+    expect(rule(/\.pair > \.plate--lone/).trim()).toMatch(/grid-column:\s*1\s*(;|$)/);
+  });
+
+  it("never packs the grid densely (that would reorder photos)", () => {
+    expect(CSS).not.toMatch(/grid-auto-flow:[^;]*dense/);
   });
 });
