@@ -193,8 +193,10 @@ function fakePod(spec: { open?: Record<string, Served>; ownerOnly?: Record<strin
       return new HttpResponse(null, { status: 205, headers: { etag: '"v2"' } });
     }),
     http.post(REVALIDATE_URL, async ({ request }) => {
+      // Cloned BEFORE record() reads the body: a clone after it throws "unusable".
+      const copy = request.clone();
       await record(request);
-      const body = (await request.clone().json().catch(() => ({ tags: [] }))) as {
+      const body = (await copy.json().catch(() => ({ tags: [] }))) as {
         tags?: string[];
       };
       return HttpResponse.json({ revalidated: new Set(body.tags ?? []).size, rejected: [] });
@@ -357,6 +359,64 @@ describe("TripsList", () => {
       (r) => r.method === "PUT" && r.url === tripUrl(POD, JAPAN_SLUG) && r.headers["if-match"] === "",
     );
     expect(empty).toEqual([]);
+  });
+
+  // Publish moves trip.ttl from "v1" to "v2"; the row must follow it, or the
+  // next click (Take offline) is conditioned on "v1" and the Pod answers 412.
+  it("after publishing, the row offers Take offline conditioned on the ETag the publish produced", async () => {
+    const pod = await twoTripPod();
+    const TripsList = await loadTripsList();
+    render(<TripsList session={fakeSession()} podRoot={POD} />);
+
+    const heading = await screen.findByRole("heading", { level: 3, name: PATAGONIA_NAME });
+    const row = heading.closest("li") as HTMLElement;
+    fireEvent.click(await within(row).findByRole("button", { name: /^publish$/i }));
+    await waitFor(() => expect(pod.puts(tripUrl(POD, PATAGONIA_SLUG))).toHaveLength(1));
+    expect(pod.puts(tripUrl(POD, PATAGONIA_SLUG))[0].headers["if-match"]).toBe('"v1"');
+    // The publish ran to its end and succeeded — so a missing control below is the bug, not a failed write.
+    await waitFor(() => expect(pod.requests.some((r) => r.url === REVALIDATE_URL)).toBe(true));
+    await waitFor(() => expect(within(row).getByRole("button", { name: /take offline/i })).toBeEnabled());
+    expect(within(row).queryByRole("alert")).toBeNull();
+
+    const offline = await within(row).findByRole("button", { name: /take offline/i });
+    fireEvent.click(offline);
+    await waitFor(() => expect(pod.puts(tripUrl(POD, PATAGONIA_SLUG))).toHaveLength(2));
+    expect(pod.puts(tripUrl(POD, PATAGONIA_SLUG))[1].headers["if-match"]).toBe('"v2"');
+  });
+
+  // trip.ttl is written but tagless (PUT and HEAD), then the diary step fails:
+  // swapping the control for the reload paragraph must not swallow that failure.
+  it("an ETag-less publish whose diary step fails shows BOTH the failure and the reload guidance", async () => {
+    await twoTripPod();
+    const url = tripUrl(POD, PATAGONIA_SLUG);
+    // The diary fails only AFTER trip.ttl is written — the list may itself write the diary on load.
+    let tripWritten = false;
+    let diaryRefused = 0;
+    server.use(
+      http.put(url, () => {
+        tripWritten = true;
+        return new HttpResponse(null, { status: 205 });
+      }),
+      http.head(url, () => new HttpResponse(null, { status: 200 })),
+      http.put(diaryUrl(POD), () => {
+        if (!tripWritten) return undefined;
+        diaryRefused += 1;
+        return new HttpResponse("diary write refused", { status: 500 });
+      }),
+    );
+    const TripsList = await loadTripsList();
+    render(<TripsList session={fakeSession()} podRoot={POD} />);
+
+    const heading = await screen.findByRole("heading", { level: 3, name: PATAGONIA_NAME });
+    const row = heading.closest("li") as HTMLElement;
+    fireEvent.click(await within(row).findByRole("button", { name: /^publish$/i }));
+
+    // The reload guidance appears: the document was written without a tag.
+    await waitFor(() => expect(within(row).getByText(/could not be confirmed\. Reload/i)).toBeInTheDocument());
+    expect(tripWritten, "trip.ttl itself was written").toBe(true);
+    await waitFor(() => expect(diaryRefused, "the diary step was reached and refused").toBe(1));
+    const alert = within(row).getByRole("alert");
+    expect(alert).toHaveTextContent(describePodError({ kind: "http", url: diaryUrl(POD), status: 500 }));
   });
 
   /**

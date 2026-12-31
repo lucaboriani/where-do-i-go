@@ -1444,6 +1444,17 @@ by IDENTITY, not wrapped — `use-publish.test.ts` asserts `call.revalidate ===`
 the module's own export, so a caller mocking `@/lib/studio/revalidate` sees its
 own mock reach the Pod layer rather than a copy this hook made.
 
+## the new etag is fed back
+
+A publish or unpublish PUTs the document, so the Pod's ETag moves. Every caller
+had kept the ETag and status it read on mount, so the next write — Save, or
+the opposite toggle — was conditioned on a tag the Pod no longer held and got
+412. `onWritten(status, etag)` hands back what the Pod now holds, and fires
+whenever the document PUT itself succeeded, even if a later step (ACL, index,
+revalidate) failed: the ETag moved either way. A `null` ETag is passed through,
+never coerced, so the caller falls into its existing "could not be confirmed"
+path rather than inventing a precondition.
+
 ---
 
 # `use-studio-trips`

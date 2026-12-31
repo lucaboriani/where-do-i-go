@@ -14,16 +14,22 @@ import type { StudioSessionLike } from "@/lib/studio/session";
 /** The one thing that differs between a trip and an entry: a trip is always
  *  writable, an entry needs `write` injected — Stage 4's editor supplies it. */
 export type PublishTarget =
-  | { kind: "trip"; trip: Trip; podRoot: string; etag: string }
+  | { kind: "trip"; trip: Trip; podRoot: string; etag: string | null }
   | {
       kind: "entry";
       tripStatus: Status | undefined;
-      write: (next: Status) => Promise<{ ok: boolean; error?: string }>;
+      write: (next: Status) => Promise<PublishWrite>;
     };
+
+/** `written` is present once the document itself was PUT, even if a later step
+ *  failed: its ETag has moved. ./notes.md#the-new-etag-is-fed-back */
+export type PublishWrite = { ok: boolean; error?: string; written?: { etag: string | null } };
 
 export interface PublishSeed {
   session: StudioSessionLike;
   target: PublishTarget;
+  /** The status and ETag the Pod now holds, after any write that reached it. */
+  onWritten?: (status: Status, etag: string | null) => void;
 }
 
 export interface Publish {
@@ -38,7 +44,11 @@ export interface Publish {
 const ENTRY_GUARD_REASON =
   "This entry's trip is not published yet, so the entry cannot be published either.";
 
-export function usePublish({ session, target }: PublishSeed): Publish {
+/** A null ETag is never coerced into `If-Match: ""`; the owner reloads instead. */
+export const UNCONFIRMED = (what: "trip" | "entry") =>
+  `This ${what}'s version could not be confirmed. Reload to publish.`;
+
+export function usePublish({ session, target, onWritten }: PublishSeed): Publish {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,6 +60,7 @@ export function usePublish({ session, target }: PublishSeed): Publish {
     if (target.kind !== "trip") return;
     const webId = session.info.webId;
     if (!webId) return setError("Sign in again: your WebID is unknown.");
+    if (target.etag === null) return setError(UNCONFIRMED("trip"));
     setPending(true);
     setError(null);
     const run = status === "published" ? publishTrip : unpublishTrip;
@@ -62,6 +73,7 @@ export function usePublish({ session, target }: PublishSeed): Publish {
       revalidate: revalidatePublicSite,
     });
     setPending(false);
+    if (report.completed.includes("trip")) onWritten?.(status, report.etag ?? null);
     if (report.failed) setError(describe(report.failed.error));
   }
 
@@ -74,6 +86,7 @@ export function usePublish({ session, target }: PublishSeed): Publish {
     setError(null);
     const result = await target.write(status);
     setPending(false);
+    if (result.written) onWritten?.(status, result.written.etag);
     if (!result.ok) setError(result.error ?? "The write did not succeed.");
   }
 

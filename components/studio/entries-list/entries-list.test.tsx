@@ -172,8 +172,10 @@ function fakePod(spec: { get: Record<string, Served> }) {
       return new HttpResponse(null, { status: 205, headers: { etag: '"v2"' } });
     }),
     http.post(REVALIDATE_URL, async ({ request }) => {
+      // Cloned BEFORE record() reads the body: a clone after it throws "unusable".
+      const copy = request.clone();
       await record(request);
-      const body = (await request.clone().json().catch(() => ({ tags: [] }))) as { tags?: string[] };
+      const body = (await copy.json().catch(() => ({ tags: [] }))) as { tags?: string[] };
       return HttpResponse.json({ revalidated: new Set(body.tags ?? []).size, rejected: [] });
     }),
   );
@@ -321,6 +323,57 @@ describe("EntriesList", () => {
       ...triples(`<${entryUrl}#it> <${DY.status}> <${STATUS.Published}> .`, put.url),
     ][0];
     expect(triples(put.body, put.url).has(expected)).toBe(true);
+  });
+
+  // Publish moves e0.ttl from "v1" to "v2"; the row must follow it, or the
+  // next click (Take offline) is conditioned on "v1" and the Pod answers 412.
+  it("after publishing, the row offers Take offline conditioned on the ETag the publish produced", async () => {
+    const pod = await podWith([{ slug: "e0", headline: "Draft entry", status: "draft" }]);
+    const EntriesList = await loadEntriesList();
+    render(
+      <EntriesList session={fakeSession()} podRoot={POD} tripSlug={TRIP_SLUG} tripStatus="published" />,
+    );
+
+    const entryUrl = `${ENTRIES_URL}e0.ttl`;
+    fireEvent.click(await screen.findByRole("button", { name: /^publish$/i }));
+    await waitFor(() => expect(pod.puts(entryUrl)).toHaveLength(1));
+    expect(pod.puts(entryUrl)[0].headers["if-match"]).toBe('"v1"');
+    // The publish ran to its end and succeeded — so a missing control below is the bug, not a failed write.
+    await waitFor(() => expect(pod.requests.some((r) => r.url === REVALIDATE_URL)).toBe(true));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^publish$|take offline/i })).toBeEnabled());
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(await screen.findByRole("button", { name: /take offline/i }));
+    await waitFor(() => expect(pod.puts(entryUrl)).toHaveLength(2));
+    expect(pod.puts(entryUrl)[1].headers["if-match"]).toBe('"v2"');
+  });
+
+  // e0.ttl is written but tagless (PUT and HEAD), then the index step fails:
+  // swapping the control for the reload paragraph must not swallow that failure.
+  it("an ETag-less publish whose index step fails shows BOTH the failure and the reload guidance", async () => {
+    const pod = await podWith([{ slug: "e0", headline: "Draft entry", status: "draft" }]);
+    const entryUrl = `${ENTRIES_URL}e0.ttl`;
+    const indexUrl = tripIndexUrl(POD, TRIP_SLUG);
+    server.use(
+      http.put(entryUrl, () => new HttpResponse(null, { status: 205 })),
+      http.head(entryUrl, () => new HttpResponse(null, { status: 200 })),
+      http.put(indexUrl, () => new HttpResponse("index write refused", { status: 500 })),
+    );
+    const EntriesList = await loadEntriesList();
+    render(
+      <EntriesList session={fakeSession()} podRoot={POD} tripSlug={TRIP_SLUG} tripStatus="published" />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /^publish$/i }));
+
+    await waitFor(() => expect(screen.getByText(/could not be confirmed\. Reload/i)).toBeInTheDocument());
+    // The index was read before its PUT failed — the failure is that step's, not an unreached one.
+    await waitFor(() =>
+      expect(pod.requests.filter((r) => r.method === "GET" && r.url === indexUrl).length).toBeGreaterThan(0),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      describePodError({ kind: "http", url: indexUrl, status: 500 }),
+    );
   });
 
   it("a draft trip's entries CANNOT be published: the control is disabled, with a reason shown", async () => {

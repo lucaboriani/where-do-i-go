@@ -240,6 +240,8 @@ export interface EntrySaveSeed {
   podRoot: string;
   /** The removed URLs whose files are gone; the form stops tracking them. */
   onPruned: (urls: readonly string[]) => void;
+  /** The form's status control, moved by `adopt` to what a publish wrote. */
+  onStatusAdopted?: (status: EntryStatus) => void;
 }
 
 export interface EntrySave {
@@ -256,6 +258,11 @@ export interface EntrySave {
    * backup. ./notes.md#the-save-and-the-draft-meet-at-the-submit-handler
    */
   save: (settle: SettleDraft) => Promise<void>;
+  /** `dy:status` as the Pod last held it — read, saved, or published. */
+  storedStatus: EntryStatus | undefined;
+  /** A publish/unpublish wrote the entry: adopt its status and new ETag.
+   *  ./notes.md#the-new-etag-is-fed-back */
+  adopt: (status: EntryStatus, etag: string | null) => void;
 }
 
 /* ═════════════════════════════════════════════════════════════════ the hook ══ */
@@ -269,6 +276,7 @@ export function useEntrySave({
   fuzzed,
   podRoot,
   onPruned,
+  onStatusAdopted,
 }: EntrySaveSeed): EntrySave {
   const existing = initial?.entry;
   const {
@@ -296,6 +304,7 @@ export function useEntrySave({
     created: existing?.created,
     datePublished: existing?.datePublished,
   });
+  const [storedStatus, setStoredStatus] = useState(existing?.status);
   const [outcome, setOutcome] = useState<Announcement | null>(null);
   const [saving, setSaving] = useState(false);
   const trip = trips.find((t) => t.iri === tripIri);
@@ -449,6 +458,7 @@ export function useEntrySave({
        *  step failed: ./notes.md#step-1-is-the-whole-test-for-the-settle */
       settle(text, report.entryUrl);
       setTarget({ url: report.entryUrl, etag: report.etag ?? null });
+      setStoredStatus(status);
       // What the Pod now holds, so the next save carries it rather than
       // dropping it. See the note on `provenance`.
       setProvenance({ created, datePublished });
@@ -456,5 +466,10 @@ export function useEntrySave({
     const announced = announce(report, status);
     setOutcome(pruneNote ? { ...announced, text: `${announced.text} ${PRUNE_NOTE}` } : announced);
   }
-  return { target, addressFixed, outcome, saving, save };
+  function adopt(next: EntryStatus, etag: string | null) {
+    setTarget((was) => (was === null ? was : { ...was, etag }));
+    setStoredStatus(next);
+    onStatusAdopted?.(next);
+  }
+  return { target, addressFixed, outcome, saving, save, storedStatus, adopt };
 }

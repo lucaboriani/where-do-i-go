@@ -69,7 +69,7 @@ test.describe("the studio authoring and publishing flow", () => {
     await expect(tripRow.getByText("Draft")).toBeVisible();
     const publishTrip = tripRow.getByRole("button", { name: "Publish" });
     await publishTrip.click();
-    await expect(publishTrip).toBeEnabled();
+    await expect(tripRow.getByRole("button", { name: "Take offline" })).toBeEnabled();
     await expect(tripRow.getByRole("alert")).toHaveCount(0);
 
     // Click-through, not a hard goto: restorePreviousSession's silent re-auth
@@ -85,7 +85,7 @@ test.describe("the studio authoring and publishing flow", () => {
     const publishEntry = entryRow.getByRole("button", { name: "Publish" });
     await expect(publishEntry).toBeEnabled();
     await publishEntry.click();
-    await expect(publishEntry).toBeEnabled();
+    await expect(entryRow.getByRole("button", { name: "Take offline" })).toBeEnabled();
     await expect(entryRow.getByRole("alert")).toHaveCount(0);
 
     /* ── the public, unauthenticated site now shows both ──────────────────── */
@@ -109,7 +109,7 @@ test.describe("the studio authoring and publishing flow", () => {
     await expect(publishedRow.getByText("Published")).toBeVisible();
     const takeOffline = publishedRow.getByRole("button", { name: "Take offline" });
     await takeOffline.click();
-    await expect(takeOffline).toBeEnabled();
+    await expect(publishedRow.getByRole("button", { name: "Publish" })).toBeEnabled();
     await expect(publishedRow.getByRole("alert")).toHaveCount(0);
 
     /* ── gone from the public site: the home list, and the Pod's own ACL ──── */

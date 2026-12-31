@@ -200,11 +200,19 @@ Publish click moved the Pod's own copy forward while `existing` did not, so a
 fresh, MATCHING precondition let a Publish click silently overwrite the saved
 edit with the mount-time snapshot — the ETag check could not catch it, because
 the ETag was exactly what let the stale body through. `write()` now calls
-`readEntryWithEtag(documentUrlOf(existing.iri), …)` immediately before
-building the PUT, and flips status on THAT read's own body and ETag — so the
-body a publish sends is always the one the precondition it carries actually
-describes, whatever happened in between. Pinned by
-`entry-editor.publish-consistency.test.tsx`.
+`readEntryWithEtag(url, …)` immediately before building the PUT, and flips
+status on THAT read's own body and ETag — so the body a publish sends is always
+the one the precondition it carries actually describes, whatever happened in
+between. Pinned by `entry-editor.publish-consistency.test.tsx`.
+
+**The control no longer takes `existing` at all.** It receives `url`
+(`target.url`), `isPublished` (from `useEntrySave`'s `storedStatus`, the status
+the Pod holds after the last write, Save or publish), and `confirmed`
+(`target.etag !== null`). `onWritten` is `useEntrySave`'s `adopt`, so a publish
+moves the ETag and stored status the next Save is conditioned on. An unconfirmed
+ETag swaps the button for the reload guidance INSIDE the control rather than
+unmounting it, so a tagless publish whose later step fails keeps its error
+alert. Pinned by `entry-editor.publish-tagless.test.tsx`.
 
 ## the trips own status is rendered
 
@@ -296,7 +304,8 @@ function already holds — and moved the count to 186, 14 under the 200 bound.
 Fix round 1, the same day, dropped one line back out (the `etag` prop this
 function no longer resolves for the control — see the next section) and left
 it at 185: the same shape again, not a fifth candidate for extraction on its
-own.
+own. The ETag fix (2026-12-31) fed the publish control `url`, `confirmed` and
+`onWritten` from `useEntrySave` instead of `existing`, and left it at 198.
 
 **What left.** `draft-banner/` — the unsaved-draft banner, `HOLD_REASON_ID` and
 `savedAtText`, 31 code lines of the 195. It was the one block in here that

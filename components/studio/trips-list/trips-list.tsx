@@ -14,10 +14,10 @@ import { describe as describePodError } from "@/lib/pod/result";
 import { revalidatePublicSite } from "@/lib/studio/revalidate";
 import ConfirmDialog from "@/components/studio/confirm-dialog";
 import { MEDIA_KEPT, useRowDelete } from "@/hooks/studio/use-row-delete";
-import { usePublish } from "@/hooks/studio/use-publish";
+import { UNCONFIRMED, usePublish } from "@/hooks/studio/use-publish";
 import { useStudioTrips } from "@/hooks/studio/use-studio-trips";
 import type { StudioTripRow } from "@/hooks/studio/use-studio-trips";
-import type { Trip } from "@/lib/pod/schema";
+import type { Status, Trip } from "@/lib/pod/schema";
 import type { StudioTripListing } from "@/lib/studio/trips";
 import type { StudioSessionLike } from "@/lib/studio/session";
 
@@ -101,6 +101,13 @@ export default function TripsList({ session, podRoot }: TripsListProps) {
               full={full.get(row.slug)}
               session={session}
               podRoot={podRoot}
+              onWritten={(status, etag) =>
+                setFull((prev) => {
+                  const was = prev?.get(row.slug);
+                  if (prev === null || was === undefined) return prev;
+                  return new Map(prev).set(row.slug, { trip: { ...was.trip, status }, etag });
+                })
+              }
               onDeleted={(mediaKept) => {
                 setDeleted((prev) => new Set(prev).add(row.slug));
                 if (mediaKept) setKept(true);
@@ -117,39 +124,31 @@ function TripRow({
   full,
   session,
   podRoot,
+  onWritten,
   onDeleted,
 }: {
   row: StudioTripRow;
   full: FullTrip | undefined;
   session: StudioSessionLike;
   podRoot: string;
+  onWritten: (status: Status, etag: string | null) => void;
   onDeleted: (mediaKept: boolean) => void;
 }) {
+  const status = full?.trip.status ?? row.status;
   return (
     <li className="border-b border-hairline py-3">
       <h3 className="text-xl">
         <Link href={`/studio/trips/${row.slug}`}>{row.name}</Link>
       </h3>
       <p className="text-muted-foreground">
-        <span>{row.status === "published" ? "Published" : "Draft"}</span>
+        <span>{status === "published" ? "Published" : "Draft"}</span>
         {" — "}
         <span>{`${row.entryCount} ${row.entryCount === 1 ? "entry" : "entries"}`}</span>
       </p>
       <div className="mt-1 flex flex-wrap items-center gap-2">
-        {full !== undefined &&
-          (full.etag === null ? (
-            // Never a manufactured "" precondition — see
-            // ./notes.md#a-null-etag-blocks-publishing-and-is-never-coerced.
-            <p className="text-muted-foreground">
-              {"This trip's version could not be confirmed. Reload to publish."}
-            </p>
-          ) : (
-            <PublishAction
-              session={session}
-              podRoot={podRoot}
-              full={{ trip: full.trip, etag: full.etag }}
-            />
-          ))}
+        {full !== undefined && (
+          <PublishAction session={session} podRoot={podRoot} full={full} onWritten={onWritten} />
+        )}
         <DeleteAction row={row} session={session} podRoot={podRoot} onDeleted={onDeleted} />
       </div>
     </li>
@@ -206,34 +205,41 @@ function DeleteAction({
   );
 }
 
-/** The one control that goes through `usePublish` — the wiring this stage
- *  exists to prove, not a fresh call to `publishTrip` of its own. Only ever
- *  mounted with a CONFIRMED etag — see ./notes.md#a-null-etag-blocks-publishing-and-is-never-coerced. */
+/** The one control that goes through `usePublish`. A null etag swaps the button
+ *  for reload guidance but keeps the alert, so a tagless write's later failure
+ *  still shows: ./notes.md#a-null-etag-blocks-publishing-and-is-never-coerced */
 function PublishAction({
   session,
   podRoot,
   full,
+  onWritten,
 }: {
   session: StudioSessionLike;
   podRoot: string;
-  full: { trip: Trip; etag: string };
+  full: FullTrip;
+  onWritten: (status: Status, etag: string | null) => void;
 }) {
   const isPublished = full.trip.status === "published";
   const { pending, error, publish, unpublish } = usePublish({
     session,
     target: { kind: "trip", trip: full.trip, podRoot, etag: full.etag },
+    onWritten,
   });
 
   return (
     <>
-      <button
-        type="button"
-        disabled={pending}
-        onClick={() => void (isPublished ? unpublish() : publish())}
-        className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
-      >
-        {isPublished ? "Take offline" : "Publish"}
-      </button>
+      {full.etag === null ? (
+        <p className="text-muted-foreground">{UNCONFIRMED("trip")}</p>
+      ) : (
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => void (isPublished ? unpublish() : publish())}
+          className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
+        >
+          {isPublished ? "Take offline" : "Publish"}
+        </button>
+      )}
       {error !== null && <span role="alert">{error}</span>}
     </>
   );
