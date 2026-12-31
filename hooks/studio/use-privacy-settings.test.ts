@@ -313,6 +313,8 @@ function serveEtaglessPod(reread: () => Promise<Response> | Response) {
       puts.push({ headers: request.headers, body: await request.text() });
       return new HttpResponse(null, { status: puts.length === 1 ? 201 : 205 });
     }),
+    // putDocument's HEAD: no ETag here either, so the hook's re-read path still runs.
+    http.head(URL_, () => new HttpResponse(null, { status: 200 })),
   );
   return { puts, gets: () => gets };
 }

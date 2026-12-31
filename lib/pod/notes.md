@@ -1267,3 +1267,14 @@ never a listed thing that 404s. The first revalidate's failure is ignored; the l
 - A malformed `trip.ttl` cannot be deleted from the studio; the run stops at `trip`.
 - A stray non-`.ttl` file in `entries/` makes the `entries/` container DELETE answer 409 on every
   run.
+
+## putDocument recovers the ETag with a HEAD
+
+Inrupt ESS answers a successful `PUT` with no `ETag`, so the studio had nothing to put in the next
+save's `If-Match` and refused it. `putDocument` sends one `HEAD` after such a `PUT` and returns its
+`ETag`. Used only for the entry, trip and privacy-settings documents; index, media, containers and
+ACL/ACR writes stay on `putGuarded`. A failed `HEAD` yields `etag: null` — the write still succeeded.
+
+**Known trade-off:** a write by another client landing between our `PUT` and our `HEAD` would have
+its ETag adopted as ours, so our next save's `If-Match` would match it and silently overwrite it. The
+window is one round trip; closing it needs the server to return the ETag on `PUT`.

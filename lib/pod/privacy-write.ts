@@ -5,7 +5,7 @@ import { DCTERMS, DY, NS, SCHEMA_VERSION } from "@/lib/vocab";
 import { dec, dt, int } from "./literals";
 import { err, ok, type Result } from "./result";
 import { HomeRegion } from "./schema";
-import { putGuarded, type Precondition } from "./write";
+import { putDocument, type Precondition } from "./write";
 import type { PodFetch } from "./rdf";
 
 const { namedNode, quad } = DataFactory;
@@ -56,5 +56,5 @@ export async function savePrivacySettings(opts: {
 }): Promise<Result<{ etag: string | null }>> {
   const body = await serialisePrivacySettings(opts.url, opts.input);
   if (!body.ok) return body;
-  return putGuarded(opts.fetch, opts.url, body.value, opts.precondition);
+  return putDocument(opts.fetch, opts.url, body.value, opts.precondition);
 }

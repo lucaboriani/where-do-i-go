@@ -513,6 +513,15 @@ export function podFake(script: PodScript = {}) {
         headers: entryEtag === null ? {} : { etag: entryEtag },
       });
     }),
+    // putDocument's HEAD after an ETag-less PUT: an ETag-less Pod stays ETag-less. Unrecorded.
+    http.head(
+      `${POD}/travel/trips/:trip/entries/:file`,
+      () =>
+        new HttpResponse(null, {
+          status: 200,
+          headers: entryEtag === null ? {} : { etag: entryEtag },
+        }),
+    ),
     http.post(REVALIDATE_URL, async ({ request }) => {
       await record(request);
       const answer = script.revalidate ?? { status: 200, body: { revalidated: 2, rejected: [] } };
