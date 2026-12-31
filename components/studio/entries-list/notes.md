@@ -40,8 +40,10 @@ this field and nothing else about the trip.
 ## A null ETag blocks publishing here too
 
 Fix round 1, finding E1, one layer up: a `null` ETag is never coerced into
-`If-Match: ""`. `EntryRow` branches on `full.etag` before `PublishEntryAction`
-mounts, exactly as `TripRow` does for trips — see
+`If-Match: ""`. `PublishEntryAction` renders the reload message in place of
+its button on a null `full.etag` (and `write` refuses one), staying mounted so
+a tagless publish's later failure keeps its alert, exactly as `PublishAction`
+does for trips — see
 `trips-list/notes.md#a-null-etag-blocks-publishing-and-is-never-coerced`.
 
 ## The write callback is saveEntry, not a new pair

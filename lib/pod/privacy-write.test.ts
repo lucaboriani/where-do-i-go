@@ -200,3 +200,22 @@ describe("savePrivacySettings — every write carries a precondition", () => {
     expect(seen).toHaveLength(0);
   });
 });
+
+describe("savePrivacySettings — the next save's precondition survives a PUT with no ETag", () => {
+  it("reports the ETag from a HEAD after a PUT that returned none", async () => {
+    const seen = servePut(205, null);
+    let heads = 0;
+    server.use(
+      http.head(URL_, () => {
+        heads++;
+        return new HttpResponse(null, { status: 200, headers: { etag: '"v2"' } });
+      }),
+    );
+
+    const r = await save({ etag: '"v1"' });
+
+    expect(seen).toHaveLength(1);
+    expect(heads).toBe(1);
+    expect(r).toEqual({ ok: true, value: { etag: '"v2"' } });
+  });
+});

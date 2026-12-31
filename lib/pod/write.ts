@@ -58,6 +58,30 @@ export async function putGuarded(
   return ok({ etag: res.headers.get("etag") });
 }
 
+/** putGuarded, plus one HEAD when a successful PUT carried no ETag (ESS sends none).
+ *  Documents only. ./notes.md#putdocument-recovers-the-etag-with-a-head */
+export async function putDocument(
+  fetch: PodFetch,
+  url: string,
+  body: string | Blob,
+  precondition: Precondition,
+  contentType = "text/turtle",
+  extraHeaders?: Record<string, string>,
+): Promise<Result<{ etag: string | null }>> {
+  const put = await putGuarded(fetch, url, body, precondition, contentType, extraHeaders);
+  if (!put.ok || put.value.etag) return put;
+  try {
+    const head = await fetch(url, {
+      method: "HEAD",
+      headers: { accept: "text/turtle" },
+      cache: "no-store",
+    });
+    return ok({ etag: head.ok ? head.headers.get("etag") : null });
+  } catch {
+    return ok({ etag: null });
+  }
+}
+
 /** `etag: null` is for containers only, which have no stable ETag to match. */
 export async function deleteGuarded(
   fetch: PodFetch,

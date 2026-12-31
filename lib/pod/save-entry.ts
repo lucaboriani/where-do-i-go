@@ -19,7 +19,7 @@ import {
 import { readTripIndexWithEtag } from "./read";
 import { err, ok, type PodError, type Result } from "./result";
 import { TAGS } from "./tags";
-import { putGuarded, type Precondition } from "./write";
+import { putDocument, putGuarded, type Precondition } from "./write";
 import type { PodFetch } from "./rdf";
 import type { Entry, Status } from "./schema";
 
@@ -125,7 +125,7 @@ export async function putEntry(
 ): Promise<Result<{ etag: string | null }>> {
   const body = await serialiseEntry(entry);
   if (!body.ok) return err(body.error);
-  return putGuarded(opts.fetch, entryUrl, body.value, opts.precondition);
+  return putDocument(opts.fetch, entryUrl, body.value, opts.precondition);
 }
 
 /** Step 2: public-read if published, owner-only if draft. §5 pairs the ACL with

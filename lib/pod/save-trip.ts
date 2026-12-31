@@ -19,7 +19,7 @@ import { readTripIndex, tripIndexUrl, tripUrl } from "./read";
 import { recoveryForWrite, type SaveRecovery } from "./save-entry";
 import { serialiseTrip } from "./trip-model";
 import { TAGS } from "./tags";
-import { putGuarded, type Precondition } from "./write";
+import { putDocument, putGuarded, type Precondition } from "./write";
 import { err, ok, type PodError, type Result } from "./result";
 import type { PodFetch } from "./rdf";
 import type { Status, Trip } from "./schema";
@@ -103,7 +103,7 @@ async function putTrip(
 ): Promise<Result<{ etag: string | null }>> {
   const body = await serialiseTrip(trip);
   if (!body.ok) return err(body.error);
-  return putGuarded(fetch, url, body.value, precondition);
+  return putDocument(fetch, url, body.value, precondition);
 }
 
 /** A HEAD ahead of the create branch's ACL write — see

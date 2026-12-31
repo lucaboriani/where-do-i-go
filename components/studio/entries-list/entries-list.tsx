@@ -15,7 +15,8 @@ import ConfirmDialog from "@/components/studio/confirm-dialog";
 import { saveEntry } from "@/lib/pod/save-entry";
 import { revalidatePublicSite } from "@/lib/studio/revalidate";
 import { MEDIA_KEPT, useRowDelete } from "@/hooks/studio/use-row-delete";
-import { usePublish } from "@/hooks/studio/use-publish";
+import { UNCONFIRMED, usePublish } from "@/hooks/studio/use-publish";
+import type { PublishWrite } from "@/hooks/studio/use-publish";
 import { useStudioEntries } from "@/hooks/studio/use-studio-entries";
 import type { StudioEntry } from "@/hooks/studio/use-studio-entries";
 import type { Entry, Status } from "@/lib/pod/schema";
@@ -100,6 +101,13 @@ export default function EntriesList({ session, podRoot, tripSlug, tripStatus }: 
               podRoot={podRoot}
               tripSlug={tripSlug}
               tripStatus={tripStatus}
+              onWritten={(status, etag) =>
+                setFull((prev) => {
+                  const was = prev?.get(row.slug);
+                  if (prev === null || was === undefined) return prev;
+                  return new Map(prev).set(row.slug, { entry: { ...was.entry, status }, etag });
+                })
+              }
               onDeleted={(mediaKept) => {
                 setDeleted((prev) => new Set(prev).add(row.slug));
                 if (mediaKept) setKept(true);
@@ -118,6 +126,7 @@ function EntryRow({
   podRoot,
   tripSlug,
   tripStatus,
+  onWritten,
   onDeleted,
 }: {
   row: StudioEntry;
@@ -126,8 +135,10 @@ function EntryRow({
   podRoot: string;
   tripSlug: string;
   tripStatus: Status | undefined;
+  onWritten: (status: Status, etag: string | null) => void;
   onDeleted: (mediaKept: boolean) => void;
 }) {
+  const status = full?.entry.status ?? row.status;
   return (
     <li className="border-b border-hairline py-3">
       <h4 className="text-lg">
@@ -136,23 +147,19 @@ function EntryRow({
       {/* Matches trips-list.tsx's own word for the same Status value.
           ./notes.md#the-status-word-is-published-or-draft-matching-trips-list */}
       <p className="text-muted-foreground">
-        <span>{row.status === "published" ? "Published" : "Draft"}</span>
+        <span>{status === "published" ? "Published" : "Draft"}</span>
       </p>
       <div className="mt-1 flex flex-wrap items-center gap-2">
-        {full !== undefined &&
-          (full.etag === null ? (
-            <p className="text-muted-foreground">
-              {"This entry's version could not be confirmed. Reload to publish."}
-            </p>
-          ) : (
-            <PublishEntryAction
-              session={session}
-              podRoot={podRoot}
-              tripSlug={tripSlug}
-              tripStatus={tripStatus}
-              full={{ entry: full.entry, etag: full.etag }}
-            />
-          ))}
+        {full !== undefined && (
+          <PublishEntryAction
+            session={session}
+            podRoot={podRoot}
+            tripSlug={tripSlug}
+            tripStatus={tripStatus}
+            full={full}
+            onWritten={onWritten}
+          />
+        )}
         <DeleteAction
           row={row}
           session={session}
@@ -226,16 +233,19 @@ function PublishEntryAction({
   tripSlug,
   tripStatus,
   full,
+  onWritten,
 }: {
   session: StudioSessionLike;
   podRoot: string;
   tripSlug: string;
   tripStatus: Status | undefined;
-  full: { entry: Entry; etag: string };
+  full: FullEntry;
+  onWritten: (status: Status, etag: string | null) => void;
 }) {
   const isPublished = full.entry.status === "published";
 
-  async function write(next: Status): Promise<{ ok: boolean; error?: string }> {
+  async function write(next: Status): Promise<PublishWrite> {
+    if (full.etag === null) return { ok: false, error: UNCONFIRMED("entry") };
     const report = await saveEntry({
       fetch: session.fetch,
       entry: { ...full.entry, status: next },
@@ -247,28 +257,36 @@ function PublishEntryAction({
       webId: session.info.webId,
       tripStatus,
     });
+    const written = report.completed.includes("entry") ? { etag: report.etag ?? null } : undefined;
     return report.failed
-      ? { ok: false, error: describePodError(report.failed.error) }
-      : { ok: true };
+      ? { ok: false, error: describePodError(report.failed.error), written }
+      : { ok: true, written };
   }
 
   const { pending, error, canPublish, reason, publish, unpublish } = usePublish({
     session,
     target: { kind: "entry", tripStatus, write },
+    onWritten,
   });
   const disabled = pending || (!isPublished && !canPublish);
 
   return (
     <>
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => void (isPublished ? unpublish() : publish())}
-        className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
-      >
-        {isPublished ? "Take offline" : "Publish"}
-      </button>
-      {!isPublished && reason !== null && <span className="text-muted-foreground">{reason}</span>}
+      {full.etag === null ? (
+        <p className="text-muted-foreground">{UNCONFIRMED("entry")}</p>
+      ) : (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void (isPublished ? unpublish() : publish())}
+          className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
+        >
+          {isPublished ? "Take offline" : "Publish"}
+        </button>
+      )}
+      {full.etag !== null && !isPublished && reason !== null && (
+        <span className="text-muted-foreground">{reason}</span>
+      )}
       {error !== null && <span role="alert">{error}</span>}
     </>
   );

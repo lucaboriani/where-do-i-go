@@ -14,8 +14,8 @@ import { useEntryForm } from "@/hooks/studio/use-entry-form";
 import { useEntrySave } from "@/hooks/studio/use-entry-save";
 import { usePhotoPipeline } from "@/hooks/studio/use-photo-pipeline";
 import { useSettingsGate } from "@/hooks/studio/use-settings-gate";
-import { usePublish } from "@/hooks/studio/use-publish";
-import { documentUrlOf } from "@/lib/pod/entry-model";
+import { UNCONFIRMED, usePublish } from "@/hooks/studio/use-publish";
+import type { PublishWrite } from "@/hooks/studio/use-publish";
 import { readEntryWithEtag } from "@/lib/pod/read";
 import { describe as describePodError } from "@/lib/pod/result";
 import { saveEntry } from "@/lib/pod/save-entry";
@@ -87,10 +87,10 @@ export interface EntryEditorProps {
 
 /* ════════════════════════════════════════════════════════════════ the form ══ */
 
-/** Composition, and the page's own frame. 185 code lines against the 200 bound,
+/** Composition, and the page's own frame. 198 code lines against the 200 bound,
  *  which is why the `max-lines-per-function` exemption is gone:
  *  ./notes.md#the-exemption-went-because-the-directive-became-unused
- *  What the 185 are, and why they stay over the 130 tendency rather than being
+ *  What the 198 are, and why they stay over the 130 tendency rather than being
  *  forced under it: ./notes.md#what-the-186-are-and-why-they-stay */
 export default function EntryEditor({
   session,
@@ -132,7 +132,7 @@ export default function EntryEditor({
   /** The four steps, the six things they can leave to say, and the three values
    *  that make the next save an update. `settle` arrives at the submit handler:
    *  hooks/studio/notes.md#the-save-and-the-draft-meet-at-the-submit-handler */
-  const { target, addressFixed, outcome, saving, save } = useEntrySave({
+  const { target, addressFixed, outcome, saving, save, storedStatus, adopt } = useEntrySave({
     session,
     trips,
     initial,
@@ -141,6 +141,7 @@ export default function EntryEditor({
     fuzzed: gate.fuzzed,
     podRoot,
     onPruned: form.prunedPhotos,
+    onStatusAdopted: form.set.status,
   });
 
   /** THE PUBLISH CONTROL's own trip, found the same way `useEntrySave` finds
@@ -198,16 +199,17 @@ export default function EntryEditor({
           Pod. A null ETag blocks it with a reason, never coerced into
           `If-Match: ""`: ./notes.md#the-publish-control-reads-existing-not-the-live-draft */}
       {existing !== undefined &&
-        (target === null || target.etag === null ? (
-          <p className="mt-2 text-muted-foreground">
-            {"This entry's version could not be confirmed. Reload to publish."}
-          </p>
+        (target === null ? (
+          <p className="mt-2 text-muted-foreground">{UNCONFIRMED("entry")}</p>
         ) : (
           <PublishEntryControl
             session={session}
-            existing={existing}
+            url={target.url}
+            confirmed={target.etag !== null}
+            isPublished={storedStatus === "published"}
             trip={trip}
             tripStatus={tripStatus}
+            onWritten={adopt}
           />
         ))}
 
@@ -371,31 +373,29 @@ export default function EntryEditor({
  *  ./notes.md#the-publish-control-reads-existing-not-the-live-draft */
 function PublishEntryControl({
   session,
-  existing,
+  url,
+  confirmed,
+  isPublished,
   trip,
   tripStatus,
+  onWritten,
 }: {
   session: StudioSessionLike;
-  existing: Entry;
+  url: string;
+  confirmed: boolean;
+  isPublished: boolean;
   trip: EditorTrip | undefined;
   tripStatus: EntryStatus | undefined;
+  onWritten: (status: EntryStatus, etag: string | null) => void;
 }) {
-  const isPublished = existing.status === "published";
-
-  /** RE-READ, THEN FLIP — fix round 1, Finding #1. `existing` is frozen at
-   *  mount; a Save in between moves the Pod's body forward without moving it,
-   *  so pairing that stale body with a fresh precondition would silently
-   *  revert the save. ./notes.md#the-publish-control-reads-existing-not-the-live-draft */
-  async function write(next: EntryStatus): Promise<{ ok: boolean; error?: string }> {
+  /** RE-READ, THEN FLIP — fix round 1, Finding #1: flipping the mount-time body
+   *  would revert any Save made since. The new ETag goes back via `onWritten`.
+   *  ./notes.md#the-publish-control-reads-existing-not-the-live-draft */
+  async function write(next: EntryStatus): Promise<PublishWrite> {
     if (trip === undefined) return { ok: false, error: "This entry's trip could not be found." };
-    const fresh = await readEntryWithEtag(documentUrlOf(existing.iri), { fetch: session.fetch });
+    const fresh = await readEntryWithEtag(url, { fetch: session.fetch });
     if (!fresh.ok) return { ok: false, error: describePodError(fresh.error) };
-    if (fresh.value.etag === null) {
-      return {
-        ok: false,
-        error: "This entry's version could not be confirmed. Reload to publish.",
-      };
-    }
+    if (fresh.value.etag === null) return { ok: false, error: UNCONFIRMED("entry") };
     const report = await saveEntry({
       fetch: session.fetch,
       entry: { ...fresh.value.entry, status: next },
@@ -407,28 +407,35 @@ function PublishEntryControl({
       webId: session.info.webId,
       tripStatus,
     });
+    const written = report.completed.includes("entry") ? { etag: report.etag ?? null } : undefined;
     return report.failed
-      ? { ok: false, error: describePodError(report.failed.error) }
-      : { ok: true };
+      ? { ok: false, error: describePodError(report.failed.error), written }
+      : { ok: true, written };
   }
 
   const { pending, error, canPublish, reason, publish, unpublish } = usePublish({
     session,
     target: { kind: "entry", tripStatus, write },
+    onWritten,
   });
   const disabled = pending || (!isPublished && !canPublish);
 
   return (
     <p className="mt-2">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => void (isPublished ? unpublish() : publish())}
-        className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
-      >
-        {isPublished ? "Take offline" : "Publish"}
-      </button>
-      {!isPublished && reason !== null && (
+      {/* Tagless: guidance instead of the button, but the alert below survives. */}
+      {confirmed ? (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void (isPublished ? unpublish() : publish())}
+          className="cursor-pointer border border-hairline bg-surface px-2 py-1 hover:bg-hairline"
+        >
+          {isPublished ? "Take offline" : "Publish"}
+        </button>
+      ) : (
+        <span className="text-muted-foreground">{UNCONFIRMED("entry")}</span>
+      )}
+      {confirmed && !isPublished && reason !== null && (
         <span className="ml-2 text-muted-foreground">{reason}</span>
       )}
       {error !== null && <span role="alert">{` ${error}`}</span>}

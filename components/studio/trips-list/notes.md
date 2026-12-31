@@ -54,14 +54,13 @@ should have followed: `etag === null` means "no precondition to be had", not
 a precondition invented from nothing.
 
 `FullTrip.etag` is therefore `string | null`, carried through unmodified from
-`readTripWithEtag`. `TripRow` branches on it BEFORE `PublishAction` mounts:
-a null etag renders a message ("reload to publish") and never mounts
-`PublishAction` at all, so `usePublish` — which is pinned to take a `string`
-etag on its trip target — is never called with anything invented. Branching
-in the parent, rather than inside `PublishAction` on a value that could flip
-between renders, is what keeps this a Rules-of-Hooks-clean conditional: which
-component gets rendered may vary; which hooks one particular component calls
-may not.
+`readTripWithEtag`. `PublishAction` always mounts, and on a null etag renders
+the reload message in place of the button, so nothing can send `If-Match: ""`;
+`runTrip` refuses a null etag too, as a backstop. It is not branched in the
+parent because a publish whose own PUT came back tagless sets that null: an
+unmount there would discard `usePublish`'s error state, so a later step's
+failure (diary, revalidate) would vanish. The hooks called never vary — only
+what the component renders does — so it stays Rules-of-Hooks clean.
 
 ## delete
 
